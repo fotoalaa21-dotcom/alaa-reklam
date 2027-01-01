@@ -11,13 +11,12 @@ import Footer from './components/Footer';
 import { PRODUCTS_DB, CATEGORIES } from './constants';
 import { FeaturedCategories, Testimonials, LatestProducts, HomeStatisticsWidget, HomeDynamicBanners } from './components/HomeWidgets';
 import { Lang, CartItem, Product, User } from './types';
-import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore } from './firebaseService';
+import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore, clearLocalSessionCache, isSignupInProgress } from './firebaseService';
 import { startGlobalReviewsSync } from './ratings';
 import { applyDynamicCategoriesToRuntime } from './utils/categoryTreeSync';
 import { getProductUrl, getCategoryUrl, resolveCategoryFromUrlParam, resolveProductFromUrlParam, safeDecodeParam } from './utils/urlRoutes';
 import { useSiteConfig } from './SiteConfigContext';
 import { playStatusUpdateSound } from './utils/sound';
-import GlobalErrorBoundary from './components/GlobalErrorBoundary';
 import { Error500Page } from './components/Error500Page';
 import { GlobalActionPopupHost } from './components/ActionCompletionModal';
 import { SignupSuccessModal } from './components/SignupSuccessModal';
@@ -182,7 +181,8 @@ export const ADMIN_STAFF_ROLES = [
   'accountant',
   'cashier',
   'designer',
-  'marketing'
+  'marketing',
+  'viewer'
 ] as const;
 
 // 🛡️ Helper: Check if user has administrative or staff access via verified Claims/Roles (No hardcoded email)
@@ -578,6 +578,8 @@ const App: React.FC = () => {
   const skipScrollRestoreRef = React.useRef<boolean>(false);
   const inAppHistoryCountRef = React.useRef<number>(0);
   const prevPageForScrollEffectRef = React.useRef<string>(currentPage);
+  const prevLangForUrlRef = React.useRef<Lang>(lang);
+  const hadSignedInUserRef = React.useRef<boolean>(false);
   const postLoginReturnRef = React.useRef<{
     page: string;
     product: Product | null;
@@ -1350,6 +1352,7 @@ const initAnalyticsIfAllowed = () => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
         if (firebaseUser) {
+          hadSignedInUserRef.current = true;
           const userRef = doc(db, 'users', firebaseUser.uid);
 
           // Try reading from cache first for instant auth restoration
@@ -1394,18 +1397,25 @@ const initAnalyticsIfAllowed = () => {
             );
           }
 
-          // Authoritative server claims verification
+          // Authoritative server claims verification with 8s AbortController timeout
           try {
             const token = await firebaseUser.getIdToken();
-            const serverClaimsRes = await fetch("/api/auth/me-claims", {
-              headers: { Authorization: `Bearer ${token}` }
-            });
-            if (serverClaimsRes.ok) {
-              const sClaims = await serverClaimsRes.json();
-              if (sClaims.authenticated) {
-                isUserAdmin = Boolean(sClaims.isAdmin);
-                verifiedRole = sClaims.role || verifiedRole;
+            const claimsAbort = new AbortController();
+            const claimsTimer = setTimeout(() => claimsAbort.abort(), 8000);
+            try {
+              const serverClaimsRes = await fetch("/api/auth/me-claims", {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: claimsAbort.signal,
+              });
+              if (serverClaimsRes.ok) {
+                const sClaims = await serverClaimsRes.json();
+                if (sClaims.authenticated) {
+                  isUserAdmin = Boolean(sClaims.isAdmin);
+                  verifiedRole = sClaims.role || verifiedRole;
+                }
               }
+            } finally {
+              clearTimeout(claimsTimer);
             }
           } catch (_) {}
 
@@ -1431,7 +1441,7 @@ const initAnalyticsIfAllowed = () => {
               role: verifiedRole
             };
             setCurrentUser(enrichedUser);
-          } else {
+          } else if (!isSignupInProgress()) {
             const defaultUser: User = {
               id: firebaseUser.uid,
               name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'مستخدم جديد',
@@ -1454,18 +1464,22 @@ const initAnalyticsIfAllowed = () => {
         } else {
           // No active Firebase Auth session. Clear user immediately.
           setCurrentUser(null);
-          try {
-            localStorage.removeItem('alaa_cart');
-            sessionStorage.removeItem('alaa_cart');
-          } catch (_) {}
+          userOrdersPrevStatusRef.current = {};
+          setCustomerStatusNotification(null);
+          if (hadSignedInUserRef.current) {
+            hadSignedInUserRef.current = false;
+            clearLocalSessionCache();
+          }
         }
       } catch (err) {
         console.error("Error in onAuthStateChanged listener:", err);
         setCurrentUser(null);
-        try {
-          localStorage.removeItem('alaa_cart');
-          sessionStorage.removeItem('alaa_cart');
-        } catch (_) {}
+        userOrdersPrevStatusRef.current = {};
+        setCustomerStatusNotification(null);
+        if (hadSignedInUserRef.current) {
+          hadSignedInUserRef.current = false;
+          clearLocalSessionCache();
+        }
       } finally {
         setIsAuthLoading(false);
       }
@@ -1539,7 +1553,11 @@ const initAnalyticsIfAllowed = () => {
   } | null>(null);
 
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser) {
+      userOrdersPrevStatusRef.current = {};
+      setCustomerStatusNotification(null);
+      return;
+    }
 
     const statusNamesAr: Record<string, string> = {
       received: 'تم استلام الطلب 📥',
@@ -1957,12 +1975,18 @@ const initAnalyticsIfAllowed = () => {
     // Do not overwrite URL while waiting for a deep-linked product or displaying a 404 page
     if (currentPage === '404') return;
     if (currentPage === 'product-detail' && !activeProduct && pendingUrlProductParam) return;
+    const langChanged = prevLangForUrlRef.current !== lang;
+    prevLangForUrlRef.current = lang;
     const cleanPath = getPathForState(lang, currentPage, targetCategory, activeProduct, rateOrderId || driverOrderId || invoiceOrderId, activeLegalTab);
     if (safeDecodeParam(window.location.pathname) !== safeDecodeParam(cleanPath)) {
       const searchPart = currentPage === 'product-detail' ? '' : window.location.search;
       const hashPart = currentPage === 'profile' ? window.location.hash : '';
-      inAppHistoryCountRef.current += 1;
-      window.history.pushState(window.history.state || null, '', cleanPath + searchPart + hashPart);
+      if (langChanged) {
+        window.history.replaceState({ page: currentPage }, '', cleanPath + searchPart + hashPart);
+      } else {
+        inAppHistoryCountRef.current += 1;
+        window.history.pushState({ page: currentPage }, '', cleanPath + searchPart + hashPart);
+      }
     }
   }, [currentPage, activeProduct, activeLegalTab, lang, targetCategory, rateOrderId, driverOrderId, invoiceOrderId, pendingUrlProductParam]);
 
@@ -2989,7 +3013,6 @@ const initAnalyticsIfAllowed = () => {
       <div 
         className={`flex-grow ${['invoice', 'admin', 'home'].includes(currentPage) ? 'pb-0' : 'pb-24 md:pb-0'} bg-slate-100 flex flex-col transition-colors duration-300`}
       >
-        <GlobalErrorBoundary key={currentPage} lang={lang}>
           <React.Suspense fallback={<PageLoader />}>
           <main id="main-content" tabIndex={-1} className="flex-grow flex flex-col w-full outline-none">
           {currentPage === 'home' && (
@@ -3280,16 +3303,41 @@ const initAnalyticsIfAllowed = () => {
             />
           </React.Suspense>
         )}
-        {currentPage === 'shared-cart' && sharedCollectionId && (
-          <React.Suspense fallback={<PageLoader />}>
-            <SharedCartPage 
-              lang={lang}
-              collectionId={sharedCollectionId}
-              setPage={handlePageChange}
-              addToCart={addToCart}
-              setCart={handleSetCart}
-            />
-          </React.Suspense>
+        {currentPage === 'shared-cart' && (
+          sharedCollectionId ? (
+            <React.Suspense fallback={<PageLoader />}>
+              <SharedCartPage 
+                lang={lang}
+                collectionId={sharedCollectionId}
+                setPage={handlePageChange}
+                addToCart={addToCart}
+                setCart={handleSetCart}
+              />
+            </React.Suspense>
+          ) : (
+            <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-orange-50 border border-orange-200 text-orange-600 flex items-center justify-center text-2xl">
+                <i className="fas fa-shopping-basket"></i>
+              </div>
+              <h2 className="text-xl font-black text-slate-900">
+                {lang === 'ar' ? 'رابط السلة المشتركة غير مكتمل' : lang === 'en' ? 'Shared Cart Link Incomplete' : 'Paylaşılan Sepet Bağlantısı Eksik'}
+              </h2>
+              <p className="text-xs text-slate-500 max-w-md">
+                {lang === 'ar'
+                  ? 'لم يتم العثور على معرّف السلة المشتركة في الرابط. يمكنك تصفح المتجر وإضافة المنتجات إلى سلتك مباشرة.'
+                  : lang === 'en'
+                  ? 'No shared cart ID was found in this link. You can browse our store and add items directly.'
+                  : 'Bağlantıda paylaşılan sepet kimliği bulunamadı. Mağazayı inceleyip ürünleri doğrudan sepetinize ekleyebilirsiniz.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => handlePageChange('shop')}
+                className="px-5 py-2.5 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold transition cursor-pointer"
+              >
+                {lang === 'ar' ? 'تصفح المتجر' : lang === 'en' ? 'Browse Store' : 'Mağazaya Git'}
+              </button>
+            </div>
+          )
         )}
         {currentPage === 'admin' && (
           isAuthLoading ? (
@@ -3436,7 +3484,6 @@ const initAnalyticsIfAllowed = () => {
         )}
           </main>
           </React.Suspense>
-        </GlobalErrorBoundary>
       </div>
 
       {/* Footer: Visible across standard storefront & informational pages */}

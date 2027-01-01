@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
+import { requestConfirm } from '../utils/actionPopup';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import { getProductRatingData, addProductReview } from '../ratings';
@@ -1761,9 +1762,9 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   <button
                     type="button"
                     disabled={!onPrevAdminProduct}
-                    onClick={() => {
+                    onClick={async () => {
                       if (!onPrevAdminProduct) return;
-                      if (hasUnsavedAdminChanges && !window.confirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج السابق بدون حفظ؟' : 'Kaydedilmemiş değişiklik var — devam edilsin mi?')) return;
+                      if (hasUnsavedAdminChanges && !(await requestConfirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج السابق بدون حفظ؟' : 'Kaydedilmemiş değişiklik var — devam edilsin mi?', { destructive: false }))) return;
                       onPrevAdminProduct();
                     }}
                     className="h-6 px-2 rounded-md hover:bg-white/15 disabled:opacity-30 text-white text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
@@ -1780,9 +1781,9 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   <button
                     type="button"
                     disabled={!onNextAdminProduct}
-                    onClick={() => {
+                    onClick={async () => {
                       if (!onNextAdminProduct) return;
-                      if (hasUnsavedAdminChanges && !window.confirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج التالي بدون حفظ؟' : 'Kaydedilmemiş değişiklik var — devam edilsin mi?')) return;
+                      if (hasUnsavedAdminChanges && !(await requestConfirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج التالي بدون حفظ؟' : 'Kaydedilmemiş değişiklik var — devam edilsin mi?', { destructive: false }))) return;
                       onNextAdminProduct();
                     }}
                     className="h-6 px-2 rounded-md hover:bg-white/15 disabled:opacity-30 text-white text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"

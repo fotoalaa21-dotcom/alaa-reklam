@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDraggableScroll } from '../hooks/useDraggableScroll';
 import { Lang, SubsiteSyncConfig } from '../types';
+import { requestConfirm } from '../utils/actionPopup';
 import {
   getSubsiteSyncFromFirestore,
   saveSubsiteSyncToFirestore,
@@ -320,7 +321,7 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   };
 
   const handleRegenerateSubsiteKey = async (sub: RegistrySubsite) => {
-    const confirmed = window.confirm(
+    const confirmed = await requestConfirm(
       isAr
         ? `هل أنت متأكد من توليد مفتاح API جديد للموقع "${sub.name}"؟ سيتوقف المفتاح القديم فوراً.`
         : `"${sub.name}" için yeni API anahtarı üretilsin mi? Eski anahtar hemen geçersiz olacaktır.`
@@ -537,7 +538,7 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   };
 
   const handleDeleteSubsite = async (sub: RegistrySubsite) => {
-    const confirmed = window.confirm(
+    const confirmed = await requestConfirm(
       isAr
         ? `هل أنت متأكد من حذف الموقع الفرعي "${sub.name}" نهائياً من السجل؟`
         : `"${sub.name}" alt sitesini kalıcı olarak silmek istediğinize emin misiniz?`
@@ -1442,8 +1443,8 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
 
             <button
               type="button"
-              onClick={() => {
-                const ok = window.confirm(
+              onClick={async () => {
+                const ok = await requestConfirm(
                   isAr
                     ? 'هل أنت متأكد من توليد مفتاح ربط أمني جديد؟ تذكر حفظ الإعدادات بعد التوليد.'
                     : 'Yeni güvenli API anahtarı üretilsin mi? Kaydetmeyi unutmayın.'

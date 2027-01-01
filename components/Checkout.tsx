@@ -73,38 +73,19 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [toastMsg, setToastMsg] = useState("");
 
   useEffect(() => {
-    const syncUser = () => {
-      let u = currentUser;
-      if (!u) {
-        try {
-          const stored = localStorage.getItem('alaa_logged_in_user') || sessionStorage.getItem('alaa_logged_in_user');
-          if (stored) u = JSON.parse(stored);
-        } catch (_) {}
-      }
-      if (u) {
-        if (u.name || u.displayName) {
-          const full = (u.name || u.displayName || '').trim();
-          setFullName(full);
-        }
-        if (u.phone) setPhone(u.phone);
-        if (u.city) setCity(u.city);
-        if (u.district) setDistrict(u.district);
-        if (u.neighborhood) setNeighborhood(u.neighborhood);
-        if (u.street) setStreet(u.street);
-        if (u.buildingNo) setBuildingNo(u.buildingNo);
-        if (u.doorNo) setDoorNo(u.doorNo);
-        if (u.address) setAddress(u.address);
-      }
-    };
-
-    syncUser();
-
-    window.addEventListener('alaa-user-changed', syncUser);
-    window.addEventListener('storage', syncUser);
-    return () => {
-      window.removeEventListener('alaa-user-changed', syncUser);
-      window.removeEventListener('storage', syncUser);
-    };
+    if (!currentUser) return;
+    if (currentUser.name || (currentUser as any).displayName) {
+      const full = (currentUser.name || (currentUser as any).displayName || '').trim();
+      setFullName(full);
+    }
+    if (currentUser.phone) setPhone(currentUser.phone);
+    if (currentUser.city) setCity(currentUser.city);
+    if (currentUser.district) setDistrict(currentUser.district);
+    if (currentUser.neighborhood) setNeighborhood(currentUser.neighborhood);
+    if (currentUser.street) setStreet(currentUser.street);
+    if (currentUser.buildingNo) setBuildingNo(currentUser.buildingNo);
+    if (currentUser.doorNo) setDoorNo(currentUser.doorNo);
+    if (currentUser.address) setAddress(currentUser.address);
   }, [currentUser]);
 
   useEffect(() => {

@@ -10,7 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { Lang } from '../types';
-import { ActionPopupCategory, ActionPopupPayload, subscribeActionPopup } from '../utils/actionPopup';
+import {
+  ActionPopupCategory,
+  ActionPopupPayload,
+  ConfirmDialogRequest,
+  subscribeActionPopup,
+  subscribeConfirmDialog,
+} from '../utils/actionPopup';
 
 interface ActionCompletionModalProps {
   popup: ActionPopupPayload | null;
@@ -313,6 +319,8 @@ export const ActionCompletionModal: React.FC<ActionCompletionModalProps> = ({
 
 export const GlobalActionPopupHost: React.FC<{ lang: Lang }> = ({ lang }) => {
   const [popup, setPopup] = useState<ActionPopupPayload | null>(null);
+  const [confirmReq, setConfirmReq] = useState<ConfirmDialogRequest | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return subscribeActionPopup((payload) => {
@@ -320,12 +328,110 @@ export const GlobalActionPopupHost: React.FC<{ lang: Lang }> = ({ lang }) => {
     });
   }, []);
 
+  useEffect(() => {
+    return subscribeConfirmDialog((req) => {
+      setConfirmReq((prev) => {
+        if (prev) prev.resolve(false);
+        return req;
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!confirmReq) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        confirmReq.resolve(false);
+        setConfirmReq(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    const t = window.setTimeout(() => cancelBtnRef.current?.focus(), 40);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      window.clearTimeout(t);
+    };
+  }, [confirmReq]);
+
+  const isAr = lang === 'ar';
+  const isTr = lang === 'tr';
+
+  const handleResolveConfirm = (accepted: boolean) => {
+    if (!confirmReq) return;
+    const req = confirmReq;
+    setConfirmReq(null);
+    req.resolve(accepted);
+  };
+
   return (
-    <ActionCompletionModal
-      popup={popup}
-      lang={lang}
-      onClose={() => setPopup(null)}
-    />
+    <>
+      <ActionCompletionModal
+        popup={popup}
+        lang={lang}
+        onClose={() => setPopup(null)}
+      />
+      {confirmReq && (
+        <div
+          className="fixed inset-0 z-[1000090] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          dir={isAr ? 'rtl' : 'ltr'}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="alaa-confirm-dialog-title"
+          onClick={() => handleResolveConfirm(false)}
+        >
+          <div
+            className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-6 text-slate-900 dark:text-slate-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5 text-start">
+              <div
+                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
+                  confirmReq.destructive !== false
+                    ? 'bg-rose-50 border-rose-200 text-rose-600'
+                    : 'bg-amber-50 border-amber-200 text-amber-600'
+                }`}
+              >
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <h3
+                  id="alaa-confirm-dialog-title"
+                  className="text-base font-extrabold text-slate-900 dark:text-white leading-snug"
+                >
+                  {confirmReq.title ||
+                    (isAr ? 'تأكيد الإجراء' : isTr ? 'İşlemi Onayla' : 'Confirm Action')}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line break-words">
+                  {confirmReq.message}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                ref={cancelBtnRef}
+                type="button"
+                onClick={() => handleResolveConfirm(false)}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold transition cursor-pointer"
+              >
+                {confirmReq.cancelLabel || (isAr ? 'إلغاء' : isTr ? 'Vazgeç' : 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleResolveConfirm(true)}
+                className={`min-h-[44px] px-5 py-2 rounded-xl text-white text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  confirmReq.destructive !== false
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-[#ea580c] hover:bg-[#c2410c]'
+                }`}
+              >
+                {confirmReq.confirmLabel || (isAr ? 'تأكيد' : isTr ? 'Onayla' : 'Confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 };
 

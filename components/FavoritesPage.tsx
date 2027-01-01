@@ -3,7 +3,7 @@ import { Product, Lang, CartItem, User } from '../types';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import ProductCard from './ProductCard';
 import { ProductPromoBadgesStack } from './ProductPromoBadge';
-import { signInWithGoogleAuth } from '../firebaseService';
+import { signInWithGoogleAuth, getGoogleAuthErrorMessage } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
@@ -36,6 +36,8 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
   const [selectedCatId, setSelectedCatId] = useState<number | 'all'>('all');
   const [priceSort, setPriceSort] = useState<'default' | 'asc' | 'desc'>('default');
   const [syncTick, setSyncTick] = useState(0);
+  const [googleAuthError, setGoogleAuthError] = useState<string>('');
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
 
   useEffect(() => {
     const handleSync = () => setSyncTick(t => t + 1);
@@ -111,16 +113,30 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                 : 'Favori listenize erişmek ve tüm cihazlarınızdan senkronize etmek için lütfen giriş yapın.'}
             </p>
           </div>
+          {googleAuthError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-semibold text-start">
+              <i className="fas fa-exclamation-circle me-1.5"></i>
+              {googleAuthError}
+            </div>
+          )}
           <button
             type="button"
+            disabled={isGoogleSigningIn}
             onClick={async () => {
+              setGoogleAuthError('');
+              setIsGoogleSigningIn(true);
               try {
                 await signInWithGoogleAuth();
-              } catch (err) {
-                setPage('profile');
+              } catch (err: any) {
+                if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+                  return;
+                }
+                setGoogleAuthError(getGoogleAuthErrorMessage(err, lang));
+              } finally {
+                setIsGoogleSigningIn(false);
               }
             }}
-            className="w-full bg-white hover:bg-orange-50 text-slate-800 border-2 border-slate-200 hover:border-orange-400 font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-sm transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
+            className="w-full bg-white hover:bg-orange-50 text-slate-800 border-2 border-slate-200 hover:border-orange-400 font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-sm transition duration-200 flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -128,7 +144,14 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
             </svg>
-            <span>{isAr ? 'تسجيل الدخول بواسطة Google' : 'Google ile Giriş Yap'}</span>
+            <span>{isAr ? 'تسجيل الدخول بواسطة Google' : lang === 'en' ? 'Sign in with Google' : 'Google ile Giriş Yap'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPage('profile')}
+            className="text-xs font-bold text-slate-500 hover:text-orange-600 underline cursor-pointer"
+          >
+            {isAr ? 'أو تسجيل الدخول بالبريد الإلكتروني' : lang === 'en' ? 'Or sign in with email' : 'Veya e-posta ile giriş yap'}
           </button>
         </div>
       </div>

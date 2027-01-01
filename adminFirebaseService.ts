@@ -549,6 +549,14 @@ export function getSheetsAccessToken(): string | null {
   return sheetsAccessToken;
 }
 
+export function clearSheetsAccessToken(): void {
+  sheetsAccessToken = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('alaa-session-cleared', clearSheetsAccessToken);
+}
+
 
 export async function signInWithGoogleForSheets(): Promise<{ user: User; accessToken: string }> {
   try {

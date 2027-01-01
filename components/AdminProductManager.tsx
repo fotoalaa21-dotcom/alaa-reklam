@@ -3,7 +3,7 @@ import { Product, Variant, Category, Lang, ActivityLog } from '../types';
 import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
 import { useCurrency } from '../CurrencyContext';
-import { triggerActionPopup } from '../utils/actionPopup';
+import { triggerActionPopup, requestConfirm } from '../utils/actionPopup';
 import {
   saveProductToFirestore,
   saveProductsBatchToFirestore,
@@ -1183,7 +1183,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     const confirmMsg = lang === 'ar'
       ? 'هل أنت متأكد من بدء مزامنة وتحديث المنتجات من جدول Google Sheets المدخل؟'
       : 'Girilen Google Sheets tablosundan ürünleri eşitlemek istediğinizden emin misiniz?';
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg, { destructive: false }))) return;
 
     setIsSyncingSheets(true);
     try {
@@ -2862,7 +2862,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       ? `هل أنت متأكد من حذف المنتج "${product.nameAr}" (SKU: ${product.sku || product.id}) نهائياً من قاعدة البيانات؟`
       : `"${product.nameTr}" ürününü silmek istediğinize emin misiniz?`;
 
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg))) return;
 
     try {
       await deleteProductFromFirestore(product.id);
@@ -2922,7 +2922,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       ? `⚠️ هل أنت متأكد من حذف (${selectedList.length}) منتج محدد نهائياً من قاعدة البيانات؟`
       : `⚠️ Seçilen (${selectedList.length}) ürünü kalıcı olarak silmek istediğinizden emin misiniz?`;
 
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg))) return;
 
     try {
       setIsBatchDeleting(true);

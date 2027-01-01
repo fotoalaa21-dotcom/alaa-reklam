@@ -25,7 +25,9 @@ import {
   isFirestoreQuotaExhaustedNow,
   isFirestoreQuotaError,
   checkLatestOrderFromServer,
-  applyOrderUpdateToLocalCaches
+  applyOrderUpdateToLocalCaches,
+  signOutUser,
+  clearLocalSessionCache
 } from '../firebaseService';
 import {
   getUsersFromFirestore,
@@ -93,6 +95,7 @@ import {
   ArrowRight as LucideArrowRight,
   ArrowLeft as LucideArrowLeft,
   ExternalLink as LucideExternalLink,
+  LogOut as LucideLogOut,
 } from 'lucide-react';
 
 const AdminVerifiedSeal: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -3738,6 +3741,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                 type="button"
                 onClick={() => {
                   const newL = lang === 'ar' ? 'tr' : 'ar';
+                  try { localStorage.setItem('alaa_lang', newL); } catch (_) {}
                   window.dispatchEvent(new CustomEvent('alaa-lang-changed', { detail: newL }));
                 }}
                 className="h-9 px-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-zinc-800 flex items-center justify-center text-xs font-bold font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40"
@@ -3759,6 +3763,26 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                 <LucideExternalLink className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{lang === 'ar' ? 'المتجر' : 'Mağaza'}</span>
               </a>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await signOutUser();
+                  } catch (err) {
+                    console.error('Admin sign-out error:', err);
+                  }
+                  clearLocalSessionCache();
+                  window.dispatchEvent(new Event('alaa-user-changed'));
+                  setPage('home');
+                }}
+                className="h-9 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200/80 text-rose-700 hover:text-rose-800 flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
+                title={lang === 'ar' ? 'تسجيل الخروج من الحساب' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                aria-label={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+              >
+                <LucideLogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">{lang === 'ar' ? 'خروج' : lang === 'en' ? 'Logout' : 'Çıkış'}</span>
+              </button>
             </div>
           </header>
 
@@ -5930,13 +5954,13 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                      value={userSearchQuery}
                      onChange={(e) => setUserSearchQuery(e.target.value)}
                      placeholder={lang === 'ar' ? '🔍 البحث بالاسم الكامل أو رقم الهاتف أو البريد الإلكتروني...' : '🔍 Ad Soyad, Telefon veya E-posta ile ara...'}
-                     className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3.5 text-xs text-slate-800 font-bold outline-none focus:bg-white focus:border-blue-500 transition"
+                     className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-3.5 pe-9 text-xs text-slate-800 font-bold outline-none focus:bg-white focus:border-blue-500 transition"
                    />
                    {userSearchQuery && (
                      <button
                        type="button"
                        onClick={() => setUserSearchQuery('')}
-                       className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
+                       className="absolute end-3 top-2.5 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
                      >
                        <i className="fas fa-times"></i>
                      </button>
@@ -6154,7 +6178,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                 <div key={ord.id} className="p-2.5 flex items-center justify-between text-xs hover:bg-slate-50">
                                   <div>
                                     <span className="font-bold font-mono">#{ord.id}</span>
-                                    <span className="text-[10px] text-slate-400 font-mono ms-2 rtl:mr-2 rtl:ml-0">{formatOrderDate(ord.date, ord.createdAt, lang)}</span>
+                                    <span className="text-[10px] text-slate-400 font-mono ms-2">{formatOrderDate(ord.date, ord.createdAt, lang)}</span>
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <span dir="ltr" className="font-mono font-bold">{(ord.totalAmount ?? ord.total ?? 0).toLocaleString('en-US')} TL</span>
@@ -7423,7 +7447,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
    {/* Quota Exhausted Clear Banner (Stops Retries Automatically) */}
    {firestoreReadStats.quotaExhausted && (
-     <div className="fixed bottom-12 inset-x-4 sm:inset-x-auto sm:left-6 sm:right-auto z-50 max-w-xl bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 text-xs">
+     <div className="fixed bottom-12 inset-x-4 sm:inset-x-auto sm:start-6 sm:end-auto z-50 max-w-xl bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 text-xs">
        <i className="fas fa-exclamation-triangle text-amber-600 text-base mt-0.5 shrink-0"></i>
        <div className="space-y-1">
          <div className="font-black">
@@ -7436,11 +7460,11 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
      </div>
    )}
 
-   {/* Floating Quick Voice / Command Button (Matches Bottom-Right Orange Mic Button in Wireframe) */}
+   {/* Floating Quick Voice / Command Button (Matches Bottom-Start Orange Mic Button in Wireframe) */}
    <button
      type="button"
      onClick={() => setActiveTab('chats')}
-     className={`fixed ${isBottomBarCollapsed ? 'bottom-5' : 'bottom-14'} rtl:right-6 ltr:left-6 z-40 w-12 h-12 rounded-full bg-gradient-to-br from-brand to-brand-strong text-white shadow-lg shadow-orange-500/25 ring-4 ring-orange-200/60 flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-all`}
+     className={`fixed ${isBottomBarCollapsed ? 'bottom-5' : 'bottom-14'} start-6 z-40 w-12 h-12 rounded-full bg-gradient-to-br from-brand to-brand-strong text-white shadow-lg shadow-orange-500/25 ring-4 ring-orange-200/60 flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-all`}
      title={lang === 'ar' ? 'المساعد الإداري والدعم المباشر' : 'Sesli Komut & Canlı Destek'}
    >
      <i className="fas fa-microphone text-base"></i>

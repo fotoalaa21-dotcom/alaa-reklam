@@ -26,6 +26,7 @@ import {
   readStaleLocalCache,
   writeLocalCache,
   invalidateLocalCache,
+  clearAllAdminLocalCaches,
   isNoCacheModeEnabled,
   type FirestoreFetchStatus
 } from "./utils/firestoreReadTracker";
@@ -37,7 +38,6 @@ import {
   signOut,
   updatePassword as updateAuthPassword,
   GoogleAuthProvider,
-  OAuthProvider,
   signInWithPopup,
   EmailAuthProvider,
   reauthenticateWithCredential,
@@ -1217,10 +1217,17 @@ export async function loadUserProfileByUid(uid: string, firebaseUser?: any): Pro
 }
 
 
+let signupInProgress = false;
+
+export function isSignupInProgress(): boolean {
+  return signupInProgress;
+}
+
 /**
  * Signs up a new user via Firebase Email/Password
  */
 export async function signUpWithAuth(name: string, email: string, phone: string, password: string, address?: string, city?: string, district?: string): Promise<User> {
+  signupInProgress = true;
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     const uid = userCredential.user.uid;
@@ -1239,7 +1246,7 @@ export async function signUpWithAuth(name: string, email: string, phone: string,
       isNewUser: true
     };
     
-    // Save profile to Firestore immediately
+    // Save profile to Firestore immediately before releasing signupInProgress
     await saveUserToFirestore(newUser);
 
     // Trigger secondary background stats & welcome email non-blockingly
@@ -1250,6 +1257,8 @@ export async function signUpWithAuth(name: string, email: string, phone: string,
   } catch (error) {
     console.error("Registration error:", error);
     throw error;
+  } finally {
+    signupInProgress = false;
   }
 }
 
@@ -1329,9 +1338,11 @@ export async function updateUserPasswordInAuth(password: string, currentPassword
 
 
 /**
- * Clears cached customer session and PII keys from browser storage on logout or account deletion.
+ * Clears cached customer session, admin caches, and sensitive PII keys from browser storage on logout or account deletion.
+ * Non-sensitive UI preferences (language, notification prefs, guest order tracking) are preserved.
  */
 export function clearLocalSessionCache(): void {
+  clearAllAdminLocalCaches();
   const keys = [
     'alaa_logged_in_user',
     'alaa_cart',
@@ -1341,10 +1352,16 @@ export function clearLocalSessionCache(): void {
     'alaareklam_custom_users',
     'alaa_dismissed_notifications',
     'alaa_active_dashboard_tab',
+    'alaa_admin_read_notifications',
+    'alaa_fcm_token',
+    'alaa_marketing_emails_opt_out',
   ];
   for (const key of keys) {
     try { localStorage.removeItem(key); } catch {}
     try { sessionStorage.removeItem(key); } catch {}
+  }
+  if (typeof window !== 'undefined') {
+    try { window.dispatchEvent(new Event('alaa-session-cleared')); } catch {}
   }
 }
 
@@ -1515,27 +1532,6 @@ export async function signInWithGoogleAuth(): Promise<User> {
   }
 }
 
-
-/**
- * Signs in a user using real Apple OAuthProvider ('apple.com') popup with Firebase Auth
- */
-export async function signInWithAppleAuth(): Promise<User> {
-  try {
-    const provider = new OAuthProvider('apple.com');
-    provider.addScope('email');
-    provider.addScope('name');
-    const userCredential = await signInWithPopup(auth, provider);
-    const firebaseUser = userCredential.user;
-    const profile = await loadUserProfileByUid(firebaseUser.uid, firebaseUser);
-    if (!profile) {
-      throw new Error("Failed to initialize user profile from Apple sign in.");
-    }
-    return profile;
-  } catch (error: any) {
-    console.error("Firebase Apple Sign-In error:", error);
-    throw error;
-  }
-}
 
 
 /**

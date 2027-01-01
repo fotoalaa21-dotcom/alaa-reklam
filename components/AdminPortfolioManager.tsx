@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, PortfolioItem } from '../types';
+import { requestConfirm } from '../utils/actionPopup';
 import {
   listenToPortfolio,
   DEFAULT_PORTFOLIO_ITEMS,
@@ -345,7 +346,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
       ? `هل أنت متأكد من حذف العمل "${item.titleAr}" من معرض الأعمال نهائياً؟` 
       : `"${item.titleTr || item.titleAr}" projesini silmek istediğinize emin misiniz?`;
     
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg))) return;
 
     try {
       await deletePortfolioItemFromFirestore(item.id);
@@ -379,7 +380,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
   };
 
   const handleSeedDefaults = async () => {
-    if (!window.confirm(isAr ? 'هل تريد استيراد الأعمال الافتراضية النموذجية إلى المعرض الآن؟' : 'Varsayılan portföy projeleri yüklensin mi?')) return;
+    if (!(await requestConfirm(isAr ? 'هل تريد استيراد الأعمال الافتراضية النموذجية إلى المعرض الآن؟' : 'Varsayılan portföy projeleri yüklensin mi?', { destructive: false }))) return;
     try {
       setLoading(true);
       for (const defItem of DEFAULT_PORTFOLIO_ITEMS) {

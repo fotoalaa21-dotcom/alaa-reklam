@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, SiteConfig, MasterSystemSettings, SubSiteConnection, Order, Product, User, BankAccountConfig, WesternUnionConfig } from '../types';
+import { requestConfirm } from '../utils/actionPopup';
 import {
   getSiteConfigFromFirestore,
   listenToSiteConfig
@@ -1618,7 +1619,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   };
 
   const handleDeleteArchivedBackup = async (item: SavedBackupItem) => {
-    if (!window.confirm(isAr ? `هل أنت متأكد من حذف النسخة الاحتياطية (${item.fileName})؟` : 'Bu yedeği silmek istediğinize emin misiniz?')) {
+    if (!(await requestConfirm(isAr ? `هل أنت متأكد من حذف النسخة الاحتياطية (${item.fileName})؟` : 'Bu yedeği silmek istediğinize emin misiniz?'))) {
       return;
     }
     setDeletingBackupId(item.id);
@@ -1795,8 +1796,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
   };
 
-  const handleDeleteSubSite = (id: string) => {
-    if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا الموقع/الفرع المتصل؟' : 'Bu bağlı siteyi silmek istediğinizden emin misiniz?')) {
+  const handleDeleteSubSite = async (id: string) => {
+    if (!(await requestConfirm(isAr ? 'هل أنت متأكد من حذف هذا الموقع/الفرع المتصل؟' : 'Bu bağlı siteyi silmek istediğinizden emin misiniz?'))) {
       return;
     }
     setSettings(prev => ({

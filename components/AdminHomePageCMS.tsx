@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { requestConfirm } from '../utils/actionPopup';
 import {
   Lang,
   SiteConfig,
@@ -562,9 +563,9 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
     }
   };
 
-  const handleResetToDefaults = () => {
+  const handleResetToDefaults = async () => {
     if (
-      window.confirm(
+      await requestConfirm(
         isTr
           ? 'Tüm ana sayfa içeriklerini varsayılan ayarlara döndürmek istediğinize emin misiniz?'
           : 'هل أنت متأكد من استعادة كافة النصوص والصور الافتراضية للصفحة الرئيسية؟'

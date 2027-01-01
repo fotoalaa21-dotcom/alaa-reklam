@@ -38,23 +38,57 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
     return { hasError: true, error, errorId };
   }
 
-  public override componentDidMount() {
-    // Check if current user is admin from cached profile
+  private static readonly STAFF_ROLES = new Set([
+    'super_admin',
+    'admin',
+    'sales',
+    'production',
+    'finance',
+    'support',
+    'content_manager',
+    'warehouse',
+    'accountant',
+    'cashier',
+    'designer',
+    'marketing',
+    'viewer',
+  ]);
+
+  private syncAdminState = () => {
     try {
-      const cached = localStorage.getItem('alaa_logged_in_user') || localStorage.getItem('currentUser') || localStorage.getItem('alaa_user');
+      const cached =
+        localStorage.getItem('alaa_logged_in_user') ||
+        sessionStorage.getItem('alaa_logged_in_user') ||
+        localStorage.getItem('currentUser') ||
+        localStorage.getItem('alaa_user');
       if (cached) {
         const u = JSON.parse(cached);
-        if (u?.isAdmin || (u?.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(u.role))) {
-          this.setState({ isAdmin: true });
+        const isStaff = Boolean(
+          u?.isAdmin || (typeof u?.role === 'string' && GlobalErrorBoundary.STAFF_ROLES.has(u.role))
+        );
+        if (this.state.isAdmin !== isStaff) {
+          this.setState({ isAdmin: isStaff });
         }
+        return;
       }
     } catch (_) {}
+    if (this.state.isAdmin) {
+      this.setState({ isAdmin: false });
+    }
+  };
 
-    // Global listener for unhandled promise rejections
+  public override componentDidMount() {
+    this.syncAdminState();
+    window.addEventListener('alaa-user-changed', this.syncAdminState);
+    window.addEventListener('alaa-session-cleared', this.syncAdminState);
+    window.addEventListener('storage', this.syncAdminState);
     window.addEventListener('unhandledrejection', this.handleUnhandledRejection);
   }
 
   public override componentWillUnmount() {
+    window.removeEventListener('alaa-user-changed', this.syncAdminState);
+    window.removeEventListener('alaa-session-cleared', this.syncAdminState);
+    window.removeEventListener('storage', this.syncAdminState);
     window.removeEventListener('unhandledrejection', this.handleUnhandledRejection);
   }
 

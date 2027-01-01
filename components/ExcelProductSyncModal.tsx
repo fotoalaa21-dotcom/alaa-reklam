@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Lang, Product, Order, User } from '../types';
+import { requestConfirm } from '../utils/actionPopup';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import { 
   generateProductsCsv, 
@@ -327,7 +328,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     const confirmMsg = lang === 'ar'
       ? '↩️ تراجع عن آخر مزامنة:\n\nهل تريد استعادة النسخة الاحتياطية الأخيرة للمنتجات؟'
       : '↩️ Son Eşitlemeyi Geri Al:\n\nSon ürün yedeğini geri yüklemek istediğinizden emin misiniz?';
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg, { destructive: false }))) return;
 
     setIsRestoringBackup(true);
     try {
@@ -410,7 +411,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       ? '🚀 تنظيف المتجر وإعداد القالب الماستر القياسي:\n\nهل أنت متأكد من مسح جميع المنتجات الحالية والاحتفاظ بالمنتج القياسي المكتمل لاختبار الواجهة وسرعة المعاينة؟'
       : '🚀 Mağaza Temizliği ve Master Şablon:\n\nTüm ürünleri silip standart master şablonu yüklemek istediğinizden emin misiniz?';
     
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg))) return;
 
     try {
       setIsPurging(true);
@@ -438,7 +439,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       ? '🚨 مسح كل المنتجات بدون إضافة منتجات تجريبية:\n\nهل أنت متأكد تماماً من مسح جميع المنتجات والملفات المالية الفرعية والكاش نهائياً من قاعدة البيانات بدون إضافة أي منتجات تجريبية؟ لا يمكن التراجع عن هذا الإجراء!'
       : '🚨 Tüm Ürünleri Tamamen Sil:\n\nVeritabanındaki ve önbellekteki TÜM ürünleri hiçbir test ürünü eklemeden tamamen silmek istediğinizden emin misiniz? Bu işlem geri alınamaz!';
     
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await requestConfirm(confirmMsg))) return;
 
     try {
       setIsPurging(true);
@@ -1844,7 +1845,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
                       const confirmMsg = lang === 'ar'
                         ? 'هل أنت متأكد من بدء المزامنة وتطبيق بيانات جدول Google Sheets على منتجات المتجر في Firestore؟'
                         : 'Google Sheets verilerini doğrudan Firestore veritabanına uygulamak istediğinizden emin misiniz?';
-                      if (!window.confirm(confirmMsg)) return;
+                      if (!(await requestConfirm(confirmMsg, { destructive: false }))) return;
 
                       setIsFetchingSheet(true);
                       try {

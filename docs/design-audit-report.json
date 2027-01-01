@@ -1,16 +1,16 @@
 {
-  "generatedAt": "2026-12-27T13:41:05.252Z",
+  "generatedAt": "2027-01-01T16:57:16.377Z",
   "mode": "zero-quota-local-sloplint",
-  "filesScanned": 119,
+  "filesScanned": 122,
   "summary": {
-    "totalFindings": 719,
+    "totalFindings": 692,
     "high": 12,
-    "medium": 400,
+    "medium": 373,
     "low": 307,
     "byRule": {
-      "RTL_PHYSICAL_DIRECTION": 295,
+      "RTL_PHYSICAL_DIRECTION": 274,
       "UNIT_BIDI_UNWRAPPED": 307,
-      "SELECT_MISSING_CHEVRON": 87,
+      "SELECT_MISSING_CHEVRON": 81,
       "FORBIDDEN_SERISI_LABEL": 12,
       "NATIVE_DIALOG_USAGE": 18
     }
@@ -20,7 +20,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "App.tsx",
-      "line": 3543,
+      "line": 3583,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -28,7 +28,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "App.tsx",
-      "line": 3615,
+      "line": 3655,
       "snippet": "right-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -36,7 +36,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "App.tsx",
-      "line": 3686,
+      "line": 3726,
       "snippet": "left-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -44,7 +44,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "App.tsx",
-      "line": 3738,
+      "line": 3778,
       "snippet": "right-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -52,7 +52,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "App.tsx",
-      "line": 3766,
+      "line": 3807,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -60,7 +60,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AIChat.tsx",
-      "line": 418,
+      "line": 422,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -68,7 +68,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AIChat.tsx",
-      "line": 429,
+      "line": 435,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -76,7 +76,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AIChat.tsx",
-      "line": 497,
+      "line": 503,
       "snippet": "border-l-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -2833,42 +2833,10 @@
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
     {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/AdminDashboard.tsx",
-      "line": 2485,
-      "snippet": "right-0, left-0",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/AdminDashboard.tsx",
-      "line": 2531,
-      "snippet": "right-3, left-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/AdminDashboard.tsx",
-      "line": 2545,
-      "snippet": "pr-8, pl-7, pl-8",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/AdminDashboard.tsx",
-      "line": 2552,
-      "snippet": "left-2, right-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 3704,
+      "line": 4102,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -2876,7 +2844,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 4231,
+      "line": 4631,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -2884,7 +2852,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 4362,
+      "line": 4762,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -2892,7 +2860,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 4579,
+      "line": 4979,
       "snippet": "mr-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -2900,7 +2868,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 4664,
+      "line": 5064,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -2908,7 +2876,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 5510,
+      "line": 5939,
       "snippet": "right-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -2916,7 +2884,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 5728,
+      "line": 6157,
       "snippet": "mr-2, ml-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -2924,7 +2892,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 6673,
+      "line": 7175,
       "snippet": "mr-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -2932,7 +2900,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 6825,
+      "line": 7327,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -2940,7 +2908,7 @@
       "ruleId": "UNIT_BIDI_UNWRAPPED",
       "severity": "LOW",
       "file": "components/AdminDashboard.tsx",
-      "line": 6873,
+      "line": 7375,
       "snippet": "🖨️ {lang === 'ar' ? 'طباعة سند استلام عربون حراري (80mm Thermal Receipt)' : 'Fiş Yazdır'}",
       "suggestion": "Wrap measurement units (e.g., 3 mm, 50x70 cm, 350gr) in <bdi dir=\"ltr\"> or formatUnitsLtr()."
     },
@@ -2948,7 +2916,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 6924,
+      "line": 7426,
       "snippet": "left-6, right-auto",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -2956,7 +2924,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminDashboard.tsx",
-      "line": 6977,
+      "line": 7443,
       "snippet": "right-6, left-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3172,7 +3140,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 1588,
+      "line": 1621,
       "snippet": "if (!window.confirm(isAr ? `هل أنت متأكد من حذف النسخة الاحتياطية (${item.fileName})؟` : 'Bu yedeği ",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -3180,7 +3148,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 1766,
+      "line": 1799,
       "snippet": "if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا الموقع/الفرع المتصل؟' : 'Bu bağlı siteyi silmek ",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -3188,7 +3156,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 2260,
+      "line": 2293,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3196,7 +3164,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 2578,
+      "line": 2611,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3204,7 +3172,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 2859,
+      "line": 2892,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3212,7 +3180,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 2874,
+      "line": 2907,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3220,7 +3188,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 3206,
+      "line": 3239,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3228,7 +3196,7 @@
       "ruleId": "UNIT_BIDI_UNWRAPPED",
       "severity": "LOW",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 3742,
+      "line": 3775,
       "snippet": "? 'ضبط عرض طابعة الفواتير (80mm / 58mm / A4)، خيارات الطباعة التلقائية، ورويسة وخاتمة الفاتورة مع زر",
       "suggestion": "Wrap measurement units (e.g., 3 mm, 50x70 cm, 350gr) in <bdi dir=\"ltr\"> or formatUnitsLtr()."
     },
@@ -3236,7 +3204,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 3769,
+      "line": 3802,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3244,7 +3212,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 5385,
+      "line": 5438,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3252,7 +3220,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminMasterSystemSettings.tsx",
-      "line": 5483,
+      "line": 5536,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3396,7 +3364,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 1182,
+      "line": 1186,
       "snippet": "if (!window.confirm(confirmMsg)) return;",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -3404,7 +3372,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 2861,
+      "line": 2865,
       "snippet": "if (!window.confirm(confirmMsg)) return;",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -3412,7 +3380,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 2921,
+      "line": 2925,
       "snippet": "if (!window.confirm(confirmMsg)) return;",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -3420,7 +3388,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 3435,
+      "line": 3439,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3428,7 +3396,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 3484,
+      "line": 3488,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3436,7 +3404,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 3523,
+      "line": 3527,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3444,7 +3412,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 3553,
+      "line": 3557,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3452,7 +3420,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 5585,
+      "line": 5589,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3460,7 +3428,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 6064,
+      "line": 6078,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3468,7 +3436,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 7275,
+      "line": 7289,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3476,7 +3444,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 7558,
+      "line": 7572,
       "snippet": "right-6, left-6, right-12",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3484,7 +3452,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/AdminProductManager.tsx",
-      "line": 7724,
+      "line": 7738,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -3748,7 +3716,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/CartPage.tsx",
-      "line": 545,
+      "line": 549,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3756,24 +3724,8 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/CartPage.tsx",
-      "line": 1109,
+      "line": 1130,
       "snippet": "left-0, right-0",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/CartPage.tsx",
-      "line": 1155,
-      "snippet": "left-0, right-0",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/CartPage.tsx",
-      "line": 1162,
-      "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
@@ -3781,6 +3733,22 @@
       "severity": "MEDIUM",
       "file": "components/CartPage.tsx",
       "line": 1176,
+      "snippet": "left-0, right-0",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/CartPage.tsx",
+      "line": 1183,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/CartPage.tsx",
+      "line": 1197,
       "snippet": "left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3788,7 +3756,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/CartPage.tsx",
-      "line": 1191,
+      "line": 1212,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3796,7 +3764,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/Checkout.tsx",
-      "line": 1550,
+      "line": 1563,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3804,7 +3772,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/Checkout.tsx",
-      "line": 1556,
+      "line": 1569,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3812,24 +3780,8 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/Contact.tsx",
-      "line": 408,
+      "line": 409,
       "snippet": "left-3, right-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/CookieBanner.tsx",
-      "line": 139,
-      "snippet": "left-4, right-4, left-auto",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/CouponsPage.tsx",
-      "line": 79,
-      "snippet": "left-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
@@ -3837,6 +3789,14 @@
       "severity": "MEDIUM",
       "file": "components/CouponsPage.tsx",
       "line": 80,
+      "snippet": "left-0",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/CouponsPage.tsx",
+      "line": 81,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3897,26 +3857,10 @@
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
-      "ruleId": "SELECT_MISSING_CHEVRON",
-      "severity": "MEDIUM",
-      "file": "components/FavoritesPage.tsx",
-      "line": 184,
-      "snippet": "<select",
-      "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
-    },
-    {
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/FavoritesPage.tsx",
-      "line": 358,
-      "snippet": "left-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/FavoritesPage.tsx",
-      "line": 429,
+      "line": 439,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3924,7 +3868,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/FeedbackPage.tsx",
-      "line": 205,
+      "line": 209,
       "snippet": "left-4, right-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3932,7 +3876,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/FeedbackPage.tsx",
-      "line": 254,
+      "line": 258,
       "snippet": "left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3940,7 +3884,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/FeedbackPage.tsx",
-      "line": 255,
+      "line": 259,
       "snippet": "right-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3948,15 +3892,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/FeedbackPage.tsx",
-      "line": 282,
-      "snippet": "ml-auto",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/FeedbackPage.tsx",
-      "line": 465,
+      "line": 481,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3964,7 +3900,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/HomePortfolioShowcase.tsx",
-      "line": 211,
+      "line": 212,
       "snippet": "left-4, right-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -3972,31 +3908,15 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/HomePortfolioShowcase.tsx",
-      "line": 219,
+      "line": 220,
       "snippet": "right-4, left-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
-      "file": "components/HomePortfolioShowcase.tsx",
-      "line": 336,
-      "snippet": "right-3, left-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "SELECT_MISSING_CHEVRON",
-      "severity": "MEDIUM",
       "file": "components/HomeWidgets.tsx",
-      "line": 1127,
-      "snippet": "<select",
-      "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/HomeWidgets.tsx",
-      "line": 1575,
+      "line": 1589,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4004,7 +3924,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/HomeWidgets.tsx",
-      "line": 1576,
+      "line": 1590,
       "snippet": "left-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4020,31 +3940,199 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LandingPage.tsx",
-      "line": 189,
+      "line": 193,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
-      "file": "components/LandingPage.tsx",
-      "line": 301,
-      "snippet": "right-6",
+      "file": "components/LegalPages.tsx",
+      "line": 146,
+      "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
-      "ruleId": "SELECT_MISSING_CHEVRON",
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
-      "file": "components/LandingPage.tsx",
+      "file": "components/LegalPages.tsx",
+      "line": 153,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 163,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 179,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 186,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 195,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 202,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 211,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 224,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 240,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 247,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 254,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 261,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 270,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 277,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 284,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 291,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 307,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 314,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 324,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 343,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 350,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 360,
+      "snippet": "border-l-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
       "line": 386,
-      "snippet": "<select",
-      "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 145,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4052,7 +4140,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 152,
+      "line": 396,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4060,7 +4148,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 162,
+      "line": 403,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4068,7 +4156,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 178,
+      "line": 412,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4076,7 +4164,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 185,
+      "line": 419,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4084,7 +4172,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 194,
+      "line": 428,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4092,7 +4180,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 201,
+      "line": 438,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4100,7 +4188,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 210,
+      "line": 445,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4108,7 +4196,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 223,
+      "line": 454,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4116,39 +4204,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 239,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 246,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 253,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 260,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 269,
+      "line": 461,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4156,31 +4212,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 276,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 283,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 290,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 306,
+      "line": 477,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4188,7 +4220,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 313,
+      "line": 488,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4196,7 +4228,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 323,
+      "line": 495,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4204,7 +4236,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 340,
+      "line": 504,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4212,7 +4244,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 347,
+      "line": 515,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4220,7 +4252,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 357,
+      "line": 522,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4228,7 +4260,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 381,
+      "line": 538,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4236,7 +4268,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 391,
+      "line": 545,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4244,7 +4276,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 398,
+      "line": 552,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4252,23 +4284,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 407,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 414,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 423,
+      "line": 561,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4276,7 +4292,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 433,
+      "line": 568,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4284,7 +4300,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 440,
+      "line": 575,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4292,23 +4308,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 449,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 456,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 472,
+      "line": 625,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4316,7 +4316,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 483,
+      "line": 633,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4324,7 +4324,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 490,
+      "line": 641,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4332,7 +4332,39 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 499,
+      "line": 649,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 657,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 668,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 676,
+      "snippet": "border-r-2",
+      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
+    },
+    {
+      "ruleId": "RTL_PHYSICAL_DIRECTION",
+      "severity": "MEDIUM",
+      "file": "components/LegalPages.tsx",
+      "line": 694,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4340,7 +4372,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 510,
+      "line": 702,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4348,7 +4380,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 517,
+      "line": 710,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4356,31 +4388,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 533,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 540,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 547,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 556,
+      "line": 718,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4388,7 +4396,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 563,
+      "line": 726,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4396,7 +4404,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 570,
+      "line": 736,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4404,7 +4412,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 620,
+      "line": 761,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4412,7 +4420,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 628,
+      "line": 770,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4420,7 +4428,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 636,
+      "line": 778,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4428,7 +4436,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 644,
+      "line": 786,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4436,7 +4444,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 652,
+      "line": 795,
       "snippet": "border-r-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4444,23 +4452,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 663,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 671,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 689,
+      "line": 813,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4468,7 +4460,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 697,
+      "line": 821,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4476,7 +4468,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 705,
+      "line": 828,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4484,95 +4476,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/LegalPages.tsx",
-      "line": 713,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 721,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 731,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 756,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 765,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 773,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 781,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 790,
-      "snippet": "border-r-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 808,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 816,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 823,
-      "snippet": "border-l-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/LegalPages.tsx",
-      "line": 831,
+      "line": 836,
       "snippet": "border-l-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4652,15 +4556,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/Navbar.tsx",
-      "line": 358,
-      "snippet": "left-0, right-0",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/Navbar.tsx",
-      "line": 611,
+      "line": 370,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4740,7 +4636,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/Navbar.tsx",
-      "line": 1971,
+      "line": 1973,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4796,15 +4692,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/NavbarNotificationsPanel.tsx",
-      "line": 179,
-      "snippet": "right-0, right-auto, left-0",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/NavbarNotificationsPanel.tsx",
-      "line": 324,
+      "line": 325,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4812,7 +4700,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/NavbarNotificationsPanel.tsx",
-      "line": 329,
+      "line": 330,
       "snippet": "left-4, left-auto, right-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4820,7 +4708,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/NavbarNotificationsPanel.tsx",
-      "line": 338,
+      "line": 339,
       "snippet": "pr-0, pl-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4828,7 +4716,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/NotFoundPage.tsx",
-      "line": 43,
+      "line": 44,
       "snippet": "right-24",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4836,24 +4724,8 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/NotFoundPage.tsx",
-      "line": 44,
+      "line": 45,
       "snippet": "left-24",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/NotFoundPage.tsx",
-      "line": 51,
-      "snippet": "right-1",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/NotFoundPage.tsx",
-      "line": 81,
-      "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
@@ -4923,56 +4795,8 @@
     {
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
-      "file": "components/PortfolioGallery.tsx",
-      "line": 204,
-      "snippet": "left-3, right-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/PortfolioGallery.tsx",
-      "line": 210,
-      "snippet": "pr-9, pl-8, pl-9",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/PortfolioGallery.tsx",
-      "line": 217,
-      "snippet": "right-2, left-2",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/PortfolioGallery.tsx",
-      "line": 367,
-      "snippet": "right-3, left-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/PortfolioGallery.tsx",
-      "line": 402,
-      "snippet": "left-3, right-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/PortfolioGallery.tsx",
-      "line": 410,
-      "snippet": "right-3, left-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 709,
+      "line": 710,
       "snippet": "left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4980,7 +4804,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 719,
+      "line": 720,
       "snippet": "right-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4988,7 +4812,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 735,
+      "line": 736,
       "snippet": "right-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -4996,7 +4820,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 743,
+      "line": 744,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5004,7 +4828,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 763,
+      "line": 764,
       "snippet": "right-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5012,7 +4836,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 822,
+      "line": 823,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5020,7 +4844,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 1605,
+      "line": 1606,
       "snippet": "left-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5028,7 +4852,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 1619,
+      "line": 1620,
       "snippet": "left-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5036,7 +4860,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 2046,
+      "line": 2049,
       "snippet": "right-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5044,7 +4868,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 2061,
+      "line": 2064,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5052,7 +4876,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 2074,
+      "line": 2077,
       "snippet": "left-6, left-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5060,23 +4884,15 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductDetailModal.tsx",
-      "line": 2084,
+      "line": 2087,
       "snippet": "right-6, right-4",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/ProductPage.tsx",
-      "line": 1607,
-      "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 1764,
+      "line": 1766,
       "snippet": "if (hasUnsavedAdminChanges && !window.confirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج السا",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -5084,7 +4900,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 1783,
+      "line": 1785,
       "snippet": "if (hasUnsavedAdminChanges && !window.confirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج التا",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -5092,7 +4908,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 2140,
+      "line": 2160,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5100,7 +4916,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 2527,
+      "line": 2547,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5108,7 +4924,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 3288,
+      "line": 3308,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5116,7 +4932,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 3303,
+      "line": 3323,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5124,7 +4940,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 3318,
+      "line": 3338,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5132,7 +4948,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 3683,
+      "line": 3703,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5140,7 +4956,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 3710,
+      "line": 3730,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5148,7 +4964,7 @@
       "ruleId": "UNIT_BIDI_UNWRAPPED",
       "severity": "LOW",
       "file": "components/ProductPage.tsx",
-      "line": 3731,
+      "line": 3751,
       "snippet": "placeholder={isAr ? 'مثال: 8.5x5.4 سم' : 'Örn: 8.5x5.4 cm'}",
       "suggestion": "Wrap measurement units (e.g., 3 mm, 50x70 cm, 350gr) in <bdi dir=\"ltr\"> or formatUnitsLtr()."
     },
@@ -5156,7 +4972,7 @@
       "ruleId": "UNIT_BIDI_UNWRAPPED",
       "severity": "LOW",
       "file": "components/ProductPage.tsx",
-      "line": 3744,
+      "line": 3764,
       "snippet": "placeholder={isAr ? 'مثال: كوشيه 350 غرام سلفان مطفي' : 'Örn: 350gr Mat Kuşe'}",
       "suggestion": "Wrap measurement units (e.g., 3 mm, 50x70 cm, 350gr) in <bdi dir=\"ltr\"> or formatUnitsLtr()."
     },
@@ -5164,7 +4980,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProductPage.tsx",
-      "line": 4502,
+      "line": 4522,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5172,7 +4988,7 @@
       "ruleId": "UNIT_BIDI_UNWRAPPED",
       "severity": "LOW",
       "file": "components/ProductPage.tsx",
-      "line": 5259,
+      "line": 5279,
       "snippet": "استعراض زوايا الإضاءة وسماكة الورنيش البارز 700 gr",
       "suggestion": "Wrap measurement units (e.g., 3 mm, 50x70 cm, 350gr) in <bdi dir=\"ltr\"> or formatUnitsLtr()."
     },
@@ -5180,7 +4996,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 1691,
+      "line": 1693,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5188,7 +5004,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 1698,
+      "line": 1700,
       "snippet": "left-5",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5196,7 +5012,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 1770,
+      "line": 1772,
       "snippet": "left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5204,7 +5020,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 1837,
+      "line": 1839,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5212,7 +5028,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 1853,
+      "line": 1855,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5220,7 +5036,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2020,
+      "line": 2025,
       "snippet": "text-left, text-left",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5228,7 +5044,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2035,
+      "line": 2040,
       "snippet": "text-left, text-left",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5236,7 +5052,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2150,
+      "line": 2159,
       "snippet": "text-left, text-left",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5244,7 +5060,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2166,
+      "line": 2175,
       "snippet": "text-left, text-left",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5252,7 +5068,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2221,
+      "line": 2232,
       "snippet": "text-left, text-left",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5260,7 +5076,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2282,
+      "line": 2297,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5268,7 +5084,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2320,
+      "line": 2335,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5276,7 +5092,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2408,
+      "line": 2423,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5284,7 +5100,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2431,
+      "line": 2446,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5292,7 +5108,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2456,
+      "line": 2471,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5300,7 +5116,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 2481,
+      "line": 2496,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5308,7 +5124,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 3686,
+      "line": 3723,
       "snippet": "left-6, right-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5316,7 +5132,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 3688,
+      "line": 3725,
       "snippet": "right-6, left-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5324,7 +5140,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 3788,
+      "line": 3825,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5332,7 +5148,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 3996,
+      "line": 4033,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5340,7 +5156,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4115,
+      "line": 4152,
       "snippet": "right-3, right-3, left-auto",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5348,7 +5164,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4127,
+      "line": 4164,
       "snippet": "left-2",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5356,7 +5172,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4288,
+      "line": 4325,
       "snippet": "mr-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5364,7 +5180,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4358,
+      "line": 4395,
       "snippet": "ml-auto, mr-auto",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5372,7 +5188,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4615,
+      "line": 4652,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5380,7 +5196,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4778,
+      "line": 4815,
       "snippet": "pr-10, pl-10",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5388,7 +5204,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4784,
+      "line": 4821,
       "snippet": "right-3, left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5396,7 +5212,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4804,
+      "line": 4841,
       "snippet": "pr-10, pl-10",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5404,7 +5220,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4810,
+      "line": 4847,
       "snippet": "right-3, left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5412,7 +5228,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4828,
+      "line": 4865,
       "snippet": "pr-10, pl-10",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5420,7 +5236,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4834,
+      "line": 4871,
       "snippet": "right-3, left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5428,7 +5244,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 4880,
+      "line": 4917,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5436,7 +5252,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5011,
+      "line": 5048,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5444,7 +5260,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5036,
+      "line": 5073,
       "snippet": "left-6, right-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5452,7 +5268,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5040,
+      "line": 5077,
       "snippet": "left-6",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5460,7 +5276,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5165,
+      "line": 5202,
       "snippet": "left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5468,7 +5284,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5174,
+      "line": 5211,
       "snippet": "right-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5476,7 +5292,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5854,
+      "line": 5891,
       "snippet": "left-4, right-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5484,7 +5300,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 5858,
+      "line": 5895,
       "snippet": "left-4",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5492,7 +5308,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/ProfilePage.tsx",
-      "line": 6124,
+      "line": 6161,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5500,7 +5316,7 @@
       "ruleId": "SELECT_MISSING_CHEVRON",
       "severity": "MEDIUM",
       "file": "components/QuoteRequestBuilderModal.tsx",
-      "line": 457,
+      "line": 496,
       "snippet": "<select",
       "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
     },
@@ -5508,7 +5324,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/QuoteRequestBuilderModal.tsx",
-      "line": 492,
+      "line": 531,
       "snippet": "left-3, right-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5516,7 +5332,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/QuoteRequestBuilderModal.tsx",
-      "line": 508,
+      "line": 547,
       "snippet": "pr-9, pl-10, pl-9",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5524,7 +5340,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/QuoteRequestBuilderModal.tsx",
-      "line": 514,
+      "line": 553,
       "snippet": "right-3, left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5532,7 +5348,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/SharedCartPage.tsx",
-      "line": 142,
+      "line": 144,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5612,7 +5428,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/SubscriptionRenewPage.tsx",
-      "line": 237,
+      "line": 240,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5620,7 +5436,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 324,
+      "line": 323,
       "snippet": "const confirmed = window.confirm(",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -5628,7 +5444,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 548,
+      "line": 540,
       "snippet": "const confirmed = window.confirm(",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -5636,7 +5452,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 861,
+      "line": 943,
       "snippet": "right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5644,7 +5460,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 862,
+      "line": 944,
       "snippet": "left-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5652,7 +5468,7 @@
       "ruleId": "NATIVE_DIALOG_USAGE",
       "severity": "MEDIUM",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 1337,
+      "line": 1446,
       "snippet": "const ok = window.confirm(",
       "suggestion": "Replace native browser alert/confirm/prompt with centered in-app modal feedback."
     },
@@ -5660,7 +5476,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 1380,
+      "line": 1489,
       "snippet": "left-3, right-auto, left-3",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5668,15 +5484,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/TrackingHub.tsx",
-      "line": 463,
-      "snippet": "right-3",
-      "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
-    },
-    {
-      "ruleId": "RTL_PHYSICAL_DIRECTION",
-      "severity": "MEDIUM",
-      "file": "components/TrackingHub.tsx",
-      "line": 615,
+      "line": 622,
       "snippet": "right-5, right-1, left-5",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5684,39 +5492,15 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/TrackingHub.tsx",
-      "line": 807,
+      "line": 814,
       "snippet": "left-1",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
     {
-      "ruleId": "SELECT_MISSING_CHEVRON",
-      "severity": "MEDIUM",
-      "file": "components/TrackingHub.tsx",
-      "line": 836,
-      "snippet": "<select",
-      "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
-    },
-    {
-      "ruleId": "SELECT_MISSING_CHEVRON",
-      "severity": "MEDIUM",
-      "file": "components/TrackingHub.tsx",
-      "line": 874,
-      "snippet": "<select",
-      "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
-    },
-    {
-      "ruleId": "SELECT_MISSING_CHEVRON",
-      "severity": "MEDIUM",
-      "file": "components/UnifiedAddressForm.tsx",
-      "line": 529,
-      "snippet": "<select",
-      "suggestion": "Add an explicit end-2.5 chevron icon next to <select> (global CSS disables native select arrows)."
-    },
-    {
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/UnifiedAddressForm.tsx",
-      "line": 605,
+      "line": 606,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5724,7 +5508,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/UnifiedAddressForm.tsx",
-      "line": 676,
+      "line": 677,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5732,7 +5516,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/UnifiedAddressForm.tsx",
-      "line": 748,
+      "line": 749,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },
@@ -5740,7 +5524,7 @@
       "ruleId": "RTL_PHYSICAL_DIRECTION",
       "severity": "MEDIUM",
       "file": "components/UnifiedAddressForm.tsx",
-      "line": 812,
+      "line": 813,
       "snippet": "left-0, right-0",
       "suggestion": "Use logical RTL/LTR classes (start-*, end-*, ps-*, pe-*, ms-*, me-*, text-start, text-end)."
     },

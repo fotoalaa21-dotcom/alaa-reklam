@@ -162,10 +162,10 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategory
     <section className="w-full font-sans bg-white border-b border-zinc-200/80">
       {/* Slim Dismissible Editorial Announcement Strip (<= 36px) */}
       {!isBannerDismissed && (
-        <div className="bg-[#2A0E4A] text-purple-50 py-2 px-3 sm:px-5 lg:px-8 border-b border-[#3B1464]">
+        <div className="bg-[#18181b] text-zinc-100 py-2 px-3 sm:px-5 lg:px-8 border-b border-zinc-800">
           <div className="w-full max-w-[1680px] mx-auto flex flex-wrap sm:flex-nowrap justify-between items-center gap-2 text-center sm:text-start">
             <div className="flex items-center justify-center sm:justify-start gap-2 min-w-0 text-xs">
-              <span className="font-bold text-[#F55628] whitespace-nowrap shrink-0">
+              <span className="font-bold text-[#ea580c] whitespace-nowrap shrink-0">
                 {topBadge}
               </span>
               <span className="text-zinc-600 select-none" aria-hidden="true">·</span>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, Employee, EmployeeRole } from '../types';
+import { requestConfirm } from '../utils/actionPopup';
 import { CONTACT_INFO } from '../constants';
 import { ALL_PERMISSIONS } from '../utils/permissions';
 import {
@@ -173,7 +174,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا الموظف؟' : 'Bu çalışanı silmek istediğinize emin misiniz?')) return;
+    if (!(await requestConfirm(isAr ? 'هل أنت متأكد من حذف هذا الموظف؟' : 'Bu çalışanı silmek istediğinize emin misiniz?'))) return;
     try {
       await deleteEmployeeFromFirestore(id);
       const remaining = employees.filter((emp) => emp.id !== id);

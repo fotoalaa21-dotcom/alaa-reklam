@@ -53,6 +53,51 @@ export function subscribeActionPopup(
   return () => window.removeEventListener(ACTION_POPUP_EVENT, handler);
 }
 
+export interface ConfirmDialogOptions {
+  title?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  destructive?: boolean;
+}
+
+export interface ConfirmDialogRequest extends ConfirmDialogOptions {
+  id: number;
+  message: string;
+  resolve: (confirmed: boolean) => void;
+}
+
+const CONFIRM_DIALOG_EVENT = 'alaa-confirm-dialog-request';
+
+export function requestConfirm(
+  message: string,
+  options?: ConfirmDialogOptions
+): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const request: ConfirmDialogRequest = {
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      message,
+      ...options,
+      resolve,
+    };
+    window.dispatchEvent(new CustomEvent<ConfirmDialogRequest>(CONFIRM_DIALOG_EVENT, { detail: request }));
+  });
+}
+
+export function subscribeConfirmDialog(
+  listener: (request: ConfirmDialogRequest) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (event: Event) => {
+    const customEvent = event as CustomEvent<ConfirmDialogRequest>;
+    if (customEvent.detail && typeof customEvent.detail.resolve === 'function') {
+      listener(customEvent.detail);
+    }
+  };
+  window.addEventListener(CONFIRM_DIALOG_EVENT, handler);
+  return () => window.removeEventListener(CONFIRM_DIALOG_EVENT, handler);
+}
+
 const SIGNUP_SUCCESS_EVENT = 'alaa-signup-success-celebration';
 const SIGNUP_PENDING_EVENT = 'alaa-signup-pending-state';
 

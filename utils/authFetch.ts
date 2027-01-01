@@ -4,7 +4,7 @@ import { auth } from '../firebase';
  * Waits for Firebase Auth to finish restoring persisted session state before
  * reading `auth.currentUser`, preventing premature unauthenticated requests on mount.
  */
-export async function getFreshAuthToken(): Promise<string | null> {
+export async function getFreshAuthToken(forceRefresh = false): Promise<string | null> {
   try {
     const authWithReady = auth as typeof auth & { authStateReady?: () => Promise<void> };
     if (typeof authWithReady.authStateReady === 'function') {
@@ -18,7 +18,7 @@ export async function getFreshAuthToken(): Promise<string | null> {
   if (!currentUser) return null;
 
   try {
-    return await currentUser.getIdToken();
+    return await currentUser.getIdToken(forceRefresh);
   } catch (err) {
     console.warn('[authFetch] Could not retrieve ID token:', err);
     return null;
@@ -27,18 +27,34 @@ export async function getFreshAuthToken(): Promise<string | null> {
 
 /**
  * 🛡️ Authenticated Fetch Helper
- * Automatically attaches the current user's Firebase ID token in the Authorization header.
+ * Automatically attaches the current user's Firebase ID token in the Authorization header
+ * and retries once with a force-refreshed token if the server responds with HTTP 401.
  */
 export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const token = await getFreshAuthToken();
+  const initialHeaders = new Headers(init?.headers || {});
+  const hasExplicitAuth = initialHeaders.has('Authorization');
 
-  const headers = new Headers(init?.headers || {});
-  if (token && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${token}`);
+  const token = hasExplicitAuth ? null : await getFreshAuthToken(false);
+  if (token) {
+    initialHeaders.set('Authorization', `Bearer ${token}`);
   }
 
-  return fetch(input, {
+  const res = await fetch(input, {
     ...init,
-    headers,
+    headers: initialHeaders,
   });
+
+  if (res.status === 401 && !hasExplicitAuth && auth.currentUser) {
+    const refreshedToken = await getFreshAuthToken(true);
+    if (refreshedToken && refreshedToken !== token) {
+      const retryHeaders = new Headers(init?.headers || {});
+      retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
+      return fetch(input, {
+        ...init,
+        headers: retryHeaders,
+      });
+    }
+  }
+
+  return res;
 }

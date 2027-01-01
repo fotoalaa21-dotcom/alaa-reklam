@@ -44,7 +44,7 @@ export default defineConfig(({ command }) => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
-      dedupe: ['react', 'react-dom', 'react-router-dom', 'motion'],
+      dedupe: ['react', 'react-dom', 'motion'],
     },
     optimizeDeps: {
       entries: ['index.html'],
@@ -55,7 +55,6 @@ export default defineConfig(({ command }) => {
         'react-dom/client',
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
-        'react-router-dom',
         'react-helmet-async',
         'firebase/app',
         'firebase/auth',

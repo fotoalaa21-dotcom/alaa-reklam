@@ -1015,22 +1015,30 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     const password = loginPassword.trim();
 
     if (!identifier || !password) {
-      setAuthError(lang === 'ar' ? 'يرجى إدخال الحقول المطلوبة' : 'Lütfen gerekli alanları doldurunuz');
+      setAuthError(
+        lang === 'ar' ? 'يرجى إدخال البريد الإلكتروني وكلمة المرور'
+          : lang === 'en' ? 'Please enter your email and password'
+          : 'Lütfen gerekli alanları doldurunuz'
+      );
       setIsAuthLoading(false);
       return;
     }
 
-    // Resolve email
-    let email = identifier;
-    if (!identifier.includes('@')) {
-      const matchedLocal = users.find(u => u.phone === identifier);
-      if (matchedLocal) {
-        email = matchedLocal.email;
-      }
+    // Require a valid email address (Firebase Email/Password Auth does not accept raw phone numbers)
+    const email = identifier.trim().toLowerCase();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailPattern.test(email)) {
+      setAuthError(
+        lang === 'ar' ? 'يرجى إدخال بريد إلكتروني صالح (مثال: name@example.com).'
+          : lang === 'en' ? 'Please enter a valid email address (e.g. name@example.com).'
+          : 'Lütfen geçerli bir e-posta adresi giriniz (örn: ad@ornek.com).'
+      );
+      setIsAuthLoading(false);
+      return;
     }
 
     // 🛡️ Security Rate Limiting & Brute-Force Protection Check
-    const rateStatus = checkRateLimit(email || identifier, LOGIN_RATE_LIMIT_CONFIG, lang);
+    const rateStatus = checkRateLimit(email, LOGIN_RATE_LIMIT_CONFIG, lang);
     if (!rateStatus.allowed) {
       setAuthError(rateStatus.errorMessage);
       setIsAuthLoading(false);
@@ -1041,7 +1049,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       // Attempt Firebase login
       const loggedUser = await signInWithAuth(email, password);
       // Reset rate limit on successful authentication
-      resetRateLimit(email || identifier, LOGIN_RATE_LIMIT_CONFIG.actionName);
+      resetRateLimit(email, LOGIN_RATE_LIMIT_CONFIG.actionName);
 
       setCurrentUser(loggedUser);
       localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
@@ -1049,8 +1057,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       window.dispatchEvent(new Event('alaa-user-changed'));
 
       const welcomeAr = `أهلاً بك مجدداً ${loggedUser.name}! تم تسجيل الدخول إلى حسابك بنجاح.`;
+      const welcomeEn = `Welcome back, ${loggedUser.name}! You have signed in successfully.`;
       const welcomeTr = `Tekrar hoş geldiniz ${loggedUser.name}! Hesabınıza başarıyla giriş yapıldı.`;
-      setAuthSuccess(lang === 'ar' ? welcomeAr : welcomeTr);
+      setAuthSuccess(lang === 'ar' ? welcomeAr : lang === 'en' ? welcomeEn : welcomeTr);
       setLoginPassword('');
       setLoginIdentifier('');
 
@@ -1061,13 +1070,19 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       onLoginSuccess?.(loggedUser);
     } catch (err: any) {
       console.error(err);
-      let errorMsg = lang === 'ar' 
-        ? 'خطأ في البريد الإلكتروني أو كلمة المرور. يرجى التحقق من المدخلات.' 
+      let errorMsg = lang === 'ar'
+        ? 'خطأ في البريد الإلكتروني أو كلمة المرور. يرجى التحقق من المدخلات.'
+        : lang === 'en'
+        ? 'Invalid email or password. Please check your credentials.'
         : 'E-posta veya şifre hatalı. Lütfen bilgilerinizi kontrol edin.';
       if (err?.code === 'auth/wrong-password' || err?.code === 'auth/invalid-credential') {
-        errorMsg = lang === 'ar' ? 'كلمة المرور غير صحيحة.' : 'Şifre hatalı.';
+        errorMsg = lang === 'ar' ? 'كلمة المرور أو البريد الإلكتروني غير صحيح.'
+          : lang === 'en' ? 'Incorrect email or password.'
+          : 'E-posta veya şifre hatalı.';
       } else if (err?.code === 'auth/user-not-found') {
-        errorMsg = lang === 'ar' ? 'المستخدم غير موجود.' : 'Kullanıcı bulunamadı.';
+        errorMsg = lang === 'ar' ? 'المستخدم غير موجود.'
+          : lang === 'en' ? 'No account found with this email.'
+          : 'Kullanıcı bulunamadı.';
       }
       setAuthError(errorMsg);
     } finally {
@@ -1145,7 +1160,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     setIsAuthLoading(true);
 
     const target = forgotIdentifier.trim().toLowerCase();
-    if (!target) {
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!target || !emailPattern.test(target)) {
+      setAuthError(
+        lang === 'ar' ? 'يرجى إدخال بريد إلكتروني صالح لإرسال رابط إعادة تعيين كلمة المرور.'
+          : lang === 'en' ? 'Please enter a valid email address to receive the password reset link.'
+          : 'Şifre sıfırlama bağlantısı için lütfen geçerli bir e-posta adresi giriniz.'
+      );
       setIsAuthLoading(false);
       return;
     }
@@ -1153,16 +1174,21 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     try {
       await resetPasswordWithAuth(target);
       const resetMsgAr = `✓ تم إرسال رابط إعادة تعيين كلمة المرور بنجاح إلى: ${target}. يرجى التحقق من صندوق الوارد.`;
+      const resetMsgEn = `✓ A password reset link has been sent to ${target}. Please check your inbox.`;
       const resetMsgTr = `✓ Şifre sıfırlama bağlantısı başarıyla ${target} adresine gönderildi. Lütfen gelen kutunuzu kontrol edin.`;
-      setAuthSuccess(lang === 'ar' ? resetMsgAr : resetMsgTr);
+      setAuthSuccess(lang === 'ar' ? resetMsgAr : lang === 'en' ? resetMsgEn : resetMsgTr);
       setForgotIdentifier('');
     } catch (err: any) {
       console.error(err);
       let errorMsg = lang === 'ar'
         ? 'فشل إرسال رابط إعادة التعيين. تأكد من صحة البريد الإلكتروني.'
+        : lang === 'en'
+        ? 'Could not send reset link. Please verify your email address.'
         : 'Şifre sıfırlama bağlantısı gönderilemedi. E-posta adresinin doğru olduğundan emin olun.';
       if (err?.code === 'auth/user-not-found') {
-        errorMsg = lang === 'ar' ? 'المستخدم غير موجود.' : 'Kullanıcı bulunamadı.';
+        errorMsg = lang === 'ar' ? 'المستخدم غير موجود.'
+          : lang === 'en' ? 'No account found with this email.'
+          : 'Kullanıcı bulunamadı.';
       }
       setAuthError(errorMsg);
     } finally {
@@ -1769,7 +1795,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   placeholder={lang === 'ar' ? 'ابحث باسم الزبون، الهاتف، البريد أو رقم الطلب...' : 'Müşteri, e-posta, tel veya sipariş no ile ara...'}
                   className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 ps-8 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition"
                 />
-                <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                <i className="fas fa-search absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
               </div>
               <span className="text-xs font-bold text-slate-400">
                 {lang === 'ar' ? `إجمالي الفواتير والطلبات: ${filteredAdminOrders.length}` : `Toplam Fatura & Sipariş: ${filteredAdminOrders.length}`}
@@ -1944,9 +1970,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               {/* Header section */}
               <div className="text-center">
                 <h2 className="text-3xl font-black text-slate-900 tracking-tight">
-                  {authTab === 'login' && (lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap')}
-                  {authTab === 'signup' && (lang === 'ar' ? 'إنشاء حساب جديد' : 'Hesap Oluştur')}
-                  {authTab === 'forgot' && (lang === 'ar' ? 'استرجاع كلمة المرور' : 'Şifremi Unuttum')}
+                  {authTab === 'login' && (lang === 'ar' ? 'تسجيل الدخول' : lang === 'en' ? 'Sign In' : 'Giriş Yap')}
+                  {authTab === 'signup' && (lang === 'ar' ? 'إنشاء حساب جديد' : lang === 'en' ? 'Create Account' : 'Hesap Oluştur')}
+                  {authTab === 'forgot' && (lang === 'ar' ? 'استرجاع كلمة المرور' : lang === 'en' ? 'Reset Password' : 'Şifremi Unuttum')}
                 </h2>
               </div>
 
@@ -1956,7 +1982,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 {/* Auth Feedback Alerts */}
                 {authError && (
                   <div className="p-3.5 bg-red-50 border border-red-100 rounded-xl text-red-600 text-xs leading-relaxed">
-                    <i className="fas fa-exclamation-circle ms-1.5 font-bold"></i>
+                    <i className="fas fa-exclamation-circle me-1.5 font-bold"></i>
                     {authError}
                   </div>
                 )}
@@ -1964,7 +1990,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-950 text-xs leading-relaxed font-bold shadow-sm space-y-3 animate-fade-in">
                     <div className="flex items-center gap-2 text-emerald-700 font-black text-sm">
                       <i className="fas fa-check-circle text-base shrink-0"></i>
-                      <span>{lang === 'ar' ? 'العملية تمت بنجاح! 🎉' : 'İşlem Başarıyla Tamamlandı! 🎉'}</span>
+                      <span>{lang === 'ar' ? 'العملية تمت بنجاح! 🎉' : lang === 'en' ? 'Success! 🎉' : 'İşlem Başarıyla Tamamlandı! 🎉'}</span>
                     </div>
                     <p className="text-slate-700 text-xs font-normal">
                       {authSuccess}
@@ -1978,7 +2004,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         onClick={() => setPage('home')}
                       >
                         <i className="fas fa-home text-xs shrink-0"></i>
-                        <span>{lang === 'ar' ? 'الانتقال للرئيسية' : 'Ana Sayfaya Git'}</span>
+                        <span>{lang === 'ar' ? 'الانتقال للرئيسية' : lang === 'en' ? 'Go to Home' : 'Ana Sayfaya Git'}</span>
                       </Button>
                       <Button
                         type="button"
@@ -1988,7 +2014,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         onClick={() => setPage('shop')}
                       >
                         <i className="fas fa-shopping-bag text-xs shrink-0"></i>
-                        <span>{lang === 'ar' ? 'استكمال التسوق' : 'Alışverişe Devam Et'}</span>
+                        <span>{lang === 'ar' ? 'استكمال التسوق' : lang === 'en' ? 'Continue Shopping' : 'Alışverişe Devam Et'}</span>
                       </Button>
                       {authTab === 'forgot' && (
                         <Button
@@ -2001,7 +2027,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             setAuthError('');
                           }}
                         >
-                          {lang === 'ar' ? 'العودة لتسجيل الدخول' : 'Girişe Dön'}
+                          {lang === 'ar' ? 'العودة لتسجيل الدخول' : lang === 'en' ? 'Back to Sign In' : 'Girişe Dön'}
                         </Button>
                       )}
                     </div>
@@ -2013,46 +2039,46 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   <form onSubmit={handleLogin} className="space-y-5">
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'البريد الإلكتروني' : 'E-posta Adresi'}
+                        {lang === 'ar' ? 'البريد الإلكتروني' : lang === 'en' ? 'Email Address' : 'E-posta Adresi'}
                       </label>
                       <input
-                        type="text"
+                        type="email"
                         required
                         dir="ltr"
-                        placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'E-posta Adresi'}
+                        placeholder={lang === 'ar' ? 'example@email.com' : lang === 'en' ? 'Email Address' : 'E-posta Adresi'}
                         value={loginIdentifier}
                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                        className={`w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-start placeholder:text-start"
                       />
                     </div>
 
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'كلمة المرور' : 'Şifre'}
+                        {lang === 'ar' ? 'كلمة المرور' : lang === 'en' ? 'Password' : 'Şifre'}
                       </label>
                       <input
                         type="password"
                         required
                         dir="ltr"
-                        placeholder={lang === 'ar' ? 'كلمة المرور' : 'Şifre'}
+                        placeholder={lang === 'ar' ? 'كلمة المرور' : lang === 'en' ? 'Password' : 'Şifre'}
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
-                        className={`w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-start placeholder:text-start"
                       />
                     </div>
 
-                    {/* Forgot Password Link on the bottom-left */}
+                    {/* Forgot Password Link */}
                     <div className="flex justify-start">
                       <button
                         type="button"
                         onClick={() => { setAuthTab('forgot'); setAuthError(''); setAuthSuccess(''); }}
                         className="text-xs text-slate-500 hover:text-orange-600 hover:underline transition font-bold cursor-pointer"
                       >
-                        {lang === 'ar' ? 'نسيت كلمة المرور' : 'Şifremi Unuttum'}
+                        {lang === 'ar' ? 'نسيت كلمة المرور' : lang === 'en' ? 'Forgot password?' : 'Şifremi Unuttum'}
                       </button>
                     </div>
 
-                    {/* Solid Single Focal Submit Button (Highly Prominent) */}
+                    {/* Solid Single Focal Submit Button */}
                     <div className="pt-1">
                       <Button
                         type="submit"
@@ -2067,32 +2093,32 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
-                            <span>{lang === 'ar' ? 'جاري التحميل...' : 'Yükleniyor...'}</span>
+                            <span>{lang === 'ar' ? 'جاري التحميل...' : lang === 'en' ? 'Signing in...' : 'Yükleniyor...'}</span>
                           </>
                         ) : (
-                          lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap'
+                          lang === 'ar' ? 'تسجيل الدخول' : lang === 'en' ? 'Sign In' : 'Giriş Yap'
                         )}
                       </Button>
                     </div>
 
-                    {/* Secondary Subtle Call-To-Action to Create Account (Zero Button-Confusion) */}
+                    {/* Secondary Call-To-Action to Create Account */}
                     <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-xl border border-slate-100 p-3">
                       <span className="text-xs text-slate-500 font-medium">
-                        {lang === 'ar' ? 'ليس لديك حساب بعد؟ ' : 'Henüz hesabınız yok mu? '}
+                        {lang === 'ar' ? 'ليس لديك حساب بعد؟ ' : lang === 'en' ? "Don't have an account yet? " : 'Henüz hesabınız yok mu? '}
                       </span>
                       <button
                         type="button"
                         onClick={() => { setAuthTab('signup'); setAuthError(''); setAuthSuccess(''); }}
                         className="text-xs text-emerald-600 hover:text-emerald-700 font-black hover:underline transition cursor-pointer"
                       >
-                        {lang === 'ar' ? 'إنشاء حساب جديد (سجل الآن) 💡' : 'Yeni Hesap Oluştur 💡'}
+                        {lang === 'ar' ? 'إنشاء حساب جديد (سجل الآن) 💡' : lang === 'en' ? 'Create Account 💡' : 'Yeni Hesap Oluştur 💡'}
                       </button>
                     </div>
 
                     {/* Divider */}
                     <div className="relative flex py-1 items-center">
                       <div className="flex-grow border-t border-slate-200"></div>
-                      <span className="flex-shrink mx-4 text-slate-400 text-[11px] font-bold uppercase">{lang === 'ar' ? 'أو سجل عبر' : 'Veya ile giriş yap'}</span>
+                      <span className="flex-shrink mx-4 text-slate-400 text-[11px] font-bold uppercase">{lang === 'ar' ? 'أو سجل عبر' : lang === 'en' ? 'Or continue with' : 'Veya ile giriş yap'}</span>
                       <div className="flex-grow border-t border-slate-200"></div>
                     </div>
 
@@ -2121,7 +2147,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   <form onSubmit={handleSignup} className="space-y-4">
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'الاسم بالكامل' : 'Adı Soyadı'}
+                        {lang === 'ar' ? 'الاسم بالكامل' : lang === 'en' ? 'Full Name' : 'Adı Soyadı'}
                       </label>
                       <input
                         type="text"
@@ -2135,7 +2161,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'رقم الهاتف (للتواصل)' : 'Telefon Numarası'}
+                        {lang === 'ar' ? 'رقم الهاتف (للتواصل)' : lang === 'en' ? 'Phone Number' : 'Telefon Numarası'}
                       </label>
                       <InternationalPhoneInput
                         value={signupPhone}
@@ -2147,7 +2173,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'البريد الإلكتروني' : 'E-posta Adresi'}
+                        {lang === 'ar' ? 'البريد الإلكتروني' : lang === 'en' ? 'Email Address' : 'E-posta Adresi'}
                       </label>
                       <input
                         type="email"
@@ -2156,13 +2182,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder=""
                         value={signupEmail}
                         onChange={(e) => setSignupEmail(e.target.value)}
-                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left placeholder:text-left"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-start placeholder:text-start"
                       />
                     </div>
 
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'إنشاء كلمة المرور' : 'Yeni Şifre'}
+                        {lang === 'ar' ? 'إنشاء كلمة المرور' : lang === 'en' ? 'Create Password' : 'Yeni Şifre'}
                       </label>
                       <input
                         type="password"
@@ -2172,11 +2198,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder="••••••••"
                         value={signupPassword}
                         onChange={(e) => setSignupPassword(e.target.value)}
-                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left placeholder:text-left"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-start placeholder:text-start"
                       />
                     </div>
 
-                    {/* Solid Single Focal Submit Button (Highly Prominent) */}
+                    {/* Solid Single Focal Submit Button */}
                     <div className="pt-2">
                       <Button
                         type="submit"
@@ -2191,25 +2217,25 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
-                            <span>{lang === 'ar' ? 'جاري التسجيل...' : 'Kaydediliyor...'}</span>
+                            <span>{lang === 'ar' ? 'جاري التسجيل...' : lang === 'en' ? 'Creating account...' : 'Kaydediliyor...'}</span>
                           </>
                         ) : (
-                          lang === 'ar' ? 'سجل الحساب' : 'Kayıt Ol'
+                          lang === 'ar' ? 'سجل الحساب' : lang === 'en' ? 'Create Account' : 'Kayıt Ol'
                         )}
                       </Button>
                     </div>
 
-                    {/* Secondary Subtle Call-To-Action to Log In instead */}
+                    {/* Secondary Call-To-Action to Log In instead */}
                     <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-xl border border-slate-100 p-3">
                       <span className="text-xs text-slate-500 font-medium">
-                        {lang === 'ar' ? 'لديك حساب بالفعل؟ ' : 'Zaten hesabınız var mı? '}
+                        {lang === 'ar' ? 'لديك حساب بالفعل؟ ' : lang === 'en' ? 'Already have an account? ' : 'Zaten hesabınız var mı? '}
                       </span>
                       <button
                         type="button"
                         onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
                         className="text-xs text-slate-900 hover:text-orange-600 font-black hover:underline transition cursor-pointer"
                       >
-                        {lang === 'ar' ? 'تسجيل الدخول الآن 🔑' : 'Giriş Yap 🔑'}
+                        {lang === 'ar' ? 'تسجيل الدخول الآن 🔑' : lang === 'en' ? 'Sign In Now 🔑' : 'Giriş Yap 🔑'}
                       </button>
                     </div>
                   </form>
@@ -2220,23 +2246,25 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   <form onSubmit={handleForgotPassword} className="space-y-4">
                     <div>
                       <label className="block text-slate-700 font-bold mb-1.5 text-xs md:text-sm text-start">
-                        {lang === 'ar' ? 'البريد الإلكتروني أو رقم الهاتف' : 'E-posta veya Telefon'}
+                        {lang === 'ar' ? 'البريد الإلكتروني المسجّل' : lang === 'en' ? 'Registered Email Address' : 'Kayıtlı E-posta Adresi'}
                       </label>
                       <input
-                        type="text"
+                        type="email"
                         required
                         dir="ltr"
                         placeholder="your.email@example.com"
                         value={forgotIdentifier}
                         onChange={(e) => setForgotIdentifier(e.target.value)}
-                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left placeholder:text-left"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-start placeholder:text-start"
                       />
                     </div>
 
                     <p className="text-[10px] text-slate-400 leading-normal text-start">
                       {lang === 'ar'
-                        ? 'سنقوم بإرسال رابط فوري مخصص لإعادة تعيين كلمة مرورك عبر البريد أو الهاتف.'
-                        : 'Şifrenizi sıfırlamanız için kayıtlı e-posta adresinize veya telefonunuza sıfırlama bağlantısı göndereceğiz.'}
+                        ? 'سنقوم بإرسال رابط فوري لإعادة تعيين كلمة مرورك إلى بريدك الإلكتروني المسجّل.'
+                        : lang === 'en'
+                        ? 'We will send a password reset link directly to your registered email address.'
+                        : 'Şifrenizi sıfırlamanız için kayıtlı e-posta adresinize sıfırlama bağlantısı göndereceğiz.'}
                     </p>
 
                     <ButtonGroup equalWidth className="grid-cols-2 pt-3">
@@ -2247,7 +2275,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
                         className="w-full"
                       >
-                        {lang === 'ar' ? 'تراجع' : 'Vazgeç'}
+                        {lang === 'ar' ? 'تراجع' : lang === 'en' ? 'Cancel' : 'Vazgeç'}
                       </Button>
 
                       <Button
@@ -2256,7 +2284,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         size="md"
                         className="w-full"
                       >
-                        {lang === 'ar' ? 'استعادة كلمة المرور' : 'Şifreyi Sıfırla'}
+                        {lang === 'ar' ? 'استعادة كلمة المرور' : lang === 'en' ? 'Reset Password' : 'Şifreyi Sıfırla'}
                       </Button>
                     </ButtonGroup>
                   </form>
@@ -4149,19 +4177,19 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                         {/* Search Bar */}
                         <div className="relative flex-1">
-                          <i className="fas fa-search absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none rtl:right-3.5 rtl:left-auto"></i>
+                          <i className="fas fa-search absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
                           <input
                             type="text"
                             value={notifSearchQuery}
                             onChange={(e) => setNotifSearchQuery(e.target.value)}
                             placeholder={lang === 'ar' ? 'ابحث برقم الطلب (مثل 934018)، أو النص، أو كود الخصم...' : 'Sipariş no, metin veya kupon kodu ile ara...'}
-                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pe-9 ps-8 py-2.5 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
+                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl ps-9 pe-8 py-2.5 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
                           />
                           {notifSearchQuery && (
                             <button
                               type="button"
                               onClick={() => setNotifSearchQuery('')}
-                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1"
+                              className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1 cursor-pointer"
                             >
                               <i className="fas fa-times-circle"></i>
                             </button>

@@ -45,12 +45,18 @@ jobs:
         env:
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          PRODUCTION_SITE_URL: ${{ secrets.PRODUCTION_SITE_URL }}
         run: |
           if [ -n "$GCP_PROJECT_ID" ] && [ -n "$GCP_SA_KEY" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Skipping Cloud Run deployment: GCP_PROJECT_ID or GCP_SA_KEY secret is not configured."
+          fi
+          if [ -n "$PRODUCTION_SITE_URL" ]; then
+            echo "has_site_url=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_site_url=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 📥 Checkout Codebase
@@ -87,9 +93,11 @@ jobs:
             --allow-unauthenticated
 
       - name: 🩺 Post-Deploy Liveness & Readiness Verification
-        if: steps.check_secrets.outputs.ready == 'true' && secrets.PRODUCTION_SITE_URL != ''
+        if: steps.check_secrets.outputs.ready == 'true' && steps.check_secrets.outputs.has_site_url == 'true'
+        env:
+          PRODUCTION_SITE_URL: ${{ secrets.PRODUCTION_SITE_URL }}
         run: |
-          curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/healthz"
-          curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/readyz"
-          curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/api/health"
+          curl --fail --silent --show-error "${PRODUCTION_SITE_URL}/healthz"
+          curl --fail --silent --show-error "${PRODUCTION_SITE_URL}/readyz"
+          curl --fail --silent --show-error "${PRODUCTION_SITE_URL}/api/health"
           echo "✅ Post-deploy liveness & readiness checks succeeded."

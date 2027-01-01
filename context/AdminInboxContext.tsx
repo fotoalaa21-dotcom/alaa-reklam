@@ -84,7 +84,10 @@ export const AdminInboxProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         unsubState();
         unsubState = null;
       }
-      if (!user) return;
+      if (!user) {
+        setReadIds([]);
+        return;
+      }
 
       unsubState = listenToAdminNotificationState(
         user.uid,
@@ -129,6 +132,11 @@ export const AdminInboxProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!mounted) return;
 
       if (!fbUser) {
+        knownSupportIdsRef.current = null;
+        setSupportMessages([]);
+        setComplaints([]);
+        setContactMessages([]);
+        setInboxError(null);
         setLoading(false);
         return;
       }

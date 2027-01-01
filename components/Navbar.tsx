@@ -772,35 +772,37 @@ const Navbar: React.FC<NavbarProps> = ({
                 {tr3(`سلة مشترياتي (${cartCount})`, `Sepetim (${cartCount})`, `My Cart (${cartCount})`)}
               </div>
 
-              {/* Top Right: Share Cart Icon */}
+              {/* Top End: Share Cart Icon */}
               <button 
                 type="button"
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('alaa-open-share-cart'));
                 }}
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs shrink-0"
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs shrink-0"
                 title={tr3('مشاركة السلة', 'Sepeti Paylaş', 'Share Cart')}
+                aria-label={tr3('مشاركة السلة', 'Sepeti Paylaş', 'Share Cart')}
               >
-                <i className="fas fa-share-alt text-xs text-slate-700"></i>
+                <i className="fas fa-share-alt text-sm text-slate-700"></i>
               </button>
             </div>
           ) : (currentPage === 'product' || currentPage === 'product-detail') ? (
             /* 📱 Mobile Product Page Header (iOS / Trendyol Style) */
-            <div className="md:hidden flex items-center justify-between gap-2 py-0.5">
+            <div className="md:hidden flex items-center justify-between gap-1.5 py-0.5">
               {/* Back Chevron / Arrow Button */}
               <button 
                 type="button"
                 onClick={() => setPage(previousPage || 'shop')} 
-                className="w-8 h-8 flex items-center justify-center rounded-full text-slate-700 text-sm shrink-0 transition active:scale-95 cursor-pointer hover:bg-slate-100"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-700 text-sm shrink-0 transition active:scale-95 cursor-pointer hover:bg-slate-100"
                 title={tr3('رجوع', 'Geri', 'Back')}
+                aria-label={tr3('رجوع', 'Geri', 'Back')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-chevron-right' : 'fa-chevron-left'} text-sm`}></i>
               </button>
 
               {/* Center Search Pill Bar */}
               <div className="flex-1 relative min-w-0">
-                <div className="w-full flex items-center bg-slate-100/90 hover:bg-slate-200/60 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/20 border border-slate-200/80 rounded-full py-1.5 px-2.5 transition-all duration-200">
-                  <i className="fas fa-search text-orange-500 text-xs shrink-0 me-1.5 rtl:mr-0 rtl:ml-1.5"></i>
+                <div className="w-full flex items-center bg-slate-100/90 hover:bg-slate-200/60 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/20 border border-slate-200/80 rounded-full py-1 ps-2.5 pe-1 transition-all duration-200">
+                  <i className="fas fa-search text-orange-500 text-xs shrink-0 me-1.5"></i>
                   <input 
                     type="text" 
                     placeholder={tr3("البحث عن منتج، قسم، أو ماركة...", "Ürün, kategori veya marka ara...", "Search products, categories or brands...")}
@@ -822,16 +824,20 @@ const Navbar: React.FC<NavbarProps> = ({
                       }
                     }}
                   />
-                  <i 
+                  <button
+                    type="button"
                     onClick={openCameraMeasurer}
-                    className="fas fa-camera text-slate-400 hover:text-orange-500 text-xs shrink-0 cursor-pointer transition" 
+                    aria-label={tr3('البحث بالصورة', 'Görsel ile ara', 'Search with Image')}
                     title={tr3('البحث بالصورة', 'Görsel ile ara', 'Search with Image')}
-                  ></i>
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-slate-500 hover:text-orange-600 hover:bg-white/70 text-xs shrink-0 cursor-pointer transition"
+                  >
+                    <i className="fas fa-camera" aria-hidden="true"></i>
+                  </button>
                 </div>
                 {renderUnifiedSuggestionsDropdown()}
               </div>
 
-              {/* Right Action Icons: Profile, Wishlist, Cart (Matching Trendyol / iOS layout) */}
+              {/* End Action Icons: Profile, Wishlist, Cart */}
               <div className="flex items-center gap-0.5 shrink-0">
                 {/* Profile Icon */}
                 <button 
@@ -839,8 +845,9 @@ const Navbar: React.FC<NavbarProps> = ({
                   onMouseEnter={() => onPrefetchPage?.('profile')}
                   onTouchStart={() => onPrefetchPage?.('profile')}
                   onClick={() => setPage('profile')}
-                  className="w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('حسابي', 'Hesabım', 'Account')}
+                  aria-label={tr3('حسابي', 'Hesabım', 'Account')}
                 >
                   <i className="far fa-user text-sm"></i>
                 </button>
@@ -851,12 +858,13 @@ const Navbar: React.FC<NavbarProps> = ({
                   onMouseEnter={() => onPrefetchPage?.('favorites-page')}
                   onTouchStart={() => onPrefetchPage?.('favorites-page')}
                   onClick={openFav}
-                  className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-rose-500 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
+                  className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-700 hover:text-rose-500 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('المفضلة', 'Favorilerim', 'Favorites')}
+                  aria-label={tr3('المفضلة', 'Favorilerim', 'Favorites')}
                 >
-                  <AnimatedHeartIcon active={favCount > 0} size={15} />
+                  <AnimatedHeartIcon active={favCount > 0} size={16} />
                   {favCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 bg-rose-500 text-white font-black font-mono text-[11px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute top-1 -end-1 bg-rose-500 text-white font-black font-mono text-[10px] min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white">
                       {favCount}
                     </span>
                   )}
@@ -866,12 +874,13 @@ const Navbar: React.FC<NavbarProps> = ({
                 <button 
                   type="button"
                   onClick={openCart}
-                  className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
+                  className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('سلة التسوق', 'Sepetim', 'My Cart')}
+                  aria-label={tr3('سلة التسوق', 'Sepetim', 'My Cart')}
                 >
-                  <AnimatedCartBagIcon triggerKey={cartCount} size={15} />
+                  <AnimatedCartBagIcon triggerKey={cartCount} size={16} />
                   {cartCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 bg-orange-500 text-white font-black font-mono text-[11px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute top-1 -end-1 bg-[#ea580c] text-white font-black font-mono text-[10px] min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white">
                       {cartCount}
                     </span>
                   )}
@@ -1087,7 +1096,7 @@ const Navbar: React.FC<NavbarProps> = ({
               >
                 <AnimatedCartBagIcon triggerKey={cartCount} size={15} />
                 {cartCount > 0 && (
-                  <span className="absolute -top-1 -right-1 bg-orange-500 text-white font-black font-mono text-[11px] w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">
+                  <span className="absolute -top-1 -end-1 bg-[#ea580c] text-white font-black font-mono text-[10px] min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white">
                     {cartCount}
                   </span>
                 )}
@@ -1096,7 +1105,7 @@ const Navbar: React.FC<NavbarProps> = ({
           ) : (
             /* Default Mobile Header */
             <div className="md:hidden flex items-center justify-between gap-2 py-1">
-              {/* Left Icons: Notifications Bell & Support Envelope */}
+              {/* Start Icons: Notifications Bell & Support Envelope */}
               <div className="flex items-center gap-1.5 shrink-0">
                 <button 
                   type="button"
@@ -1105,12 +1114,13 @@ const Navbar: React.FC<NavbarProps> = ({
                     window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'notifications' }));
                     setPage('profile');
                   }}
-                  className="relative w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  className="relative min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
                   title={tr3('الإشعارات', 'Bildirimler', 'Notifications')}
+                  aria-label={tr3('الإشعارات', 'Bildirimler', 'Notifications')}
                 >
                   <i className="far fa-bell text-sm"></i>
                   {unreadPromoCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white font-black text-[11px] rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute -top-0.5 -end-0.5 min-w-[18px] h-[18px] px-1 bg-red-500 text-white font-black text-[10px] rounded-full flex items-center justify-center border-2 border-white">
                       {unreadPromoCount > 9 ? '9+' : unreadPromoCount}
                     </span>
                   )}
@@ -1123,12 +1133,13 @@ const Navbar: React.FC<NavbarProps> = ({
                     window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'support' }));
                     setPage('profile');
                   }}
-                  className="relative w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  className="relative min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
                   title={tr3('مركز الرسائل والدعم', 'Mesajlar', 'Messages & Support')}
+                  aria-label={tr3('مركز الرسائل والدعم', 'Mesajlar', 'Messages & Support')}
                 >
                   <i className="far fa-envelope text-sm"></i>
                   {currentUser && unreadSupportCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-600 rounded-full border-2 border-white"></span>
+                    <span className="absolute top-0.5 end-0.5 w-2 h-2 bg-orange-600 rounded-full border-2 border-white"></span>
                   )}
                 </button>
               </div>
@@ -1327,7 +1338,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   {unreadPromoCount > 0 && (
                     <span 
                       key={unreadPromoCount}
-                      className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
+                      className="absolute -top-1.5 -end-1.5 bg-red-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
                     >
                       {unreadPromoCount}
                     </span>
@@ -1372,7 +1383,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 {favCount > 0 && (
                   <span 
                     key={favCount}
-                    className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
+                    className="absolute -top-1.5 -end-1.5 bg-red-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
                   >
                     {favCount}
                   </span>
@@ -1397,7 +1408,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 {cartCount > 0 && (
                   <span 
                     key={cartCount} 
-                    className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
+                    className="absolute -top-1.5 -end-1.5 bg-red-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
                   >
                     {cartCount}
                   </span>

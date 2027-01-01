@@ -1,6 +1,5 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import App from './App';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
@@ -27,13 +26,11 @@ root.render(
   <React.StrictMode>
     <HelmetProvider>
       <GlobalErrorBoundary>
-        <BrowserRouter>
-          <CurrencyProvider>
-            <SiteConfigProvider>
-              <App />
-            </SiteConfigProvider>
-          </CurrencyProvider>
-        </BrowserRouter>
+        <CurrencyProvider>
+          <SiteConfigProvider>
+            <App />
+          </SiteConfigProvider>
+        </CurrencyProvider>
       </GlobalErrorBoundary>
     </HelmetProvider>
   </React.StrictMode>

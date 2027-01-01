@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 
 interface LaunchableSubsite {
@@ -45,12 +47,30 @@ export const SubsiteLaunchPanel: React.FC<SubsiteLaunchPanelProps> = ({
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, (fbUser) => {
+      setAuthUid(fbUser?.uid || null);
+    });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+    if (!authUid) {
+      setSubsites([]);
+      setErrorMsg(null);
+      setLoaded(true);
+      return;
+    }
+    setLoaded(false);
     (async () => {
       try {
         const res = await authFetch('/api/subsites/launchable');
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) setSubsites([]);
+          return;
+        }
         const data = await res.json().catch(() => null);
         if (!cancelled && data?.success && Array.isArray(data.subsites)) {
           const valid = data.subsites.filter(
@@ -72,7 +92,7 @@ export const SubsiteLaunchPanel: React.FC<SubsiteLaunchPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authUid]);
 
   if (!loaded && subsites.length === 0) return null;
 
