@@ -62,7 +62,6 @@ export default defineConfig(({ command }) => {
         'firebase/firestore',
         'firebase/analytics',
         'firebase/messaging',
-        'firebase/storage',
         'motion/react',
         'lucide-react',
         'clsx',

@@ -231,14 +231,21 @@ runTest('Email Injection Protection: Escapes HTML payloads in dynamic email fiel
 });
 
 runTest('Email Origin Allowlist: Rejects untrusted Origin headers and falls back to official domain', () => {
+  assert.equal(resolveSafeEmailOrigin('https://alaareklam.com'), 'https://alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://www.alaareklam.com/'), 'https://www.alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://menu.alaareklam.com'), 'https://menu.alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://linko.alaareklam.com'), 'https://linko.alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://sitepilot.alaareklam.com'), 'https://sitepilot.alaareklam.com');
+  // Backward-compatible domain aliases
   assert.equal(resolveSafeEmailOrigin('https://alaa-reklam.com'), 'https://alaa-reklam.com');
   assert.equal(resolveSafeEmailOrigin('https://www.alaa-reklam.com/'), 'https://www.alaa-reklam.com');
 
   // Untrusted phishing origin or javascript URI must NEVER be reflected
-  assert.equal(resolveSafeEmailOrigin('https://evil-phishing.example'), 'https://alaa-reklam.com');
-  assert.equal(resolveSafeEmailOrigin('javascript:alert(1)'), 'https://alaa-reklam.com');
-  assert.equal(resolveSafeEmailOrigin('https://alaa-reklam.com.evil.example'), 'https://alaa-reklam.com');
-  assert.equal(resolveSafeEmailOrigin(undefined, 'https://alaa-reklam.com'), 'https://alaa-reklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://evil-phishing.example'), 'https://alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('javascript:alert(1)'), 'https://alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://alaareklam.com.evil.example'), 'https://alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin('https://alaa-reklam.com.evil.example'), 'https://alaareklam.com');
+  assert.equal(resolveSafeEmailOrigin(undefined, 'https://alaareklam.com'), 'https://alaareklam.com');
 });
 
 // ---------------------------------------------------------------------------
@@ -256,9 +263,9 @@ runTest('Attachment URL Sanitization: Allows clean HTTPS URLs and rejects unsafe
 });
 
 runTest('Service Worker Open Redirect Fix: Restricts notification click targets to same origin', () => {
-  const origin = 'https://alaa-reklam.com';
+  const origin = 'https://alaareklam.com';
   assert.equal(sanitizeSameOriginNotificationUrl('/orders/ORD-123', origin), '/orders/ORD-123');
-  assert.equal(sanitizeSameOriginNotificationUrl('https://alaa-reklam.com/track?id=1', origin), '/track?id=1');
+  assert.equal(sanitizeSameOriginNotificationUrl('https://alaareklam.com/track?id=1', origin), '/track?id=1');
   assert.equal(sanitizeSameOriginNotificationUrl('https://evil.example/phish', origin), '/');
   assert.equal(sanitizeSameOriginNotificationUrl('//evil.example/phish', origin), '/');
   assert.equal(sanitizeSameOriginNotificationUrl('javascript:alert(1)', origin), '/');

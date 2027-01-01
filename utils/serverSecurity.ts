@@ -25,10 +25,13 @@ export const VALID_STAFF_ROLES = new Set<string>([
 ]);
 
 export const AUTHORIZED_APP_ORIGINS = new Set<string>([
-  'https://alaa-reklam.com',
-  'https://www.alaa-reklam.com',
   'https://alaareklam.com',
   'https://www.alaareklam.com',
+  'https://menu.alaareklam.com',
+  'https://linko.alaareklam.com',
+  'https://sitepilot.alaareklam.com',
+  'https://alaa-reklam.com',
+  'https://www.alaa-reklam.com',
   'https://alaa-reklam.web.app',
   'https://alaa-reklam.firebaseapp.com',
   'https://reklam-alaa.web.app',
@@ -331,7 +334,7 @@ export function validateRefundAmount(
  * Never reflects arbitrary untrusted Origin headers.
  */
 export function resolveSafeEmailOrigin(originHeader: unknown, configuredSiteUrl?: string): string {
-  const fallback = String(configuredSiteUrl || 'https://alaa-reklam.com').trim().replace(/\/+$/, '');
+  const fallback = String(configuredSiteUrl || 'https://alaareklam.com').trim().replace(/\/+$/, '');
   if (typeof originHeader === 'string') {
     const clean = originHeader.trim().replace(/\/+$/, '');
     if (AUTHORIZED_APP_ORIGINS.has(clean)) {
@@ -344,12 +347,14 @@ export function resolveSafeEmailOrigin(originHeader: unknown, configuredSiteUrl?
       return parsedFallback.origin;
     }
   } catch {}
-  return 'https://alaa-reklam.com';
+  return 'https://alaareklam.com';
 }
 
 export const TRUSTED_ATTACHMENT_HOSTS = new Set<string>([
   'res.cloudinary.com',
   'firebasestorage.googleapis.com',
+  'alaareklam.com',
+  'www.alaareklam.com',
   'alaa-reklam.com',
   'www.alaa-reklam.com',
 ]);

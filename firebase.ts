@@ -16,7 +16,6 @@ import {
   inMemoryPersistence,
   browserPopupRedirectResolver,
 } from "firebase/auth";
-import { getStorage } from "firebase/storage";
 import { getAnalytics, isSupported } from "firebase/analytics";
 import config from './firebase-applet-config.json';
 import { installLocalStorageQuotaGuard } from './utils/storageSafety';
@@ -137,7 +136,6 @@ function getOrCreateAuth() {
 }
 
 export const auth = getOrCreateAuth();
-export const storage = getStorage(app);
 
 // Analytics is managed via Google Tag (gtag.js) in App.tsx to ensure reliable, zero-error telemetry.
 // Firebase SDK Analytics is only initialized if explicitly supported and requested without throwing.

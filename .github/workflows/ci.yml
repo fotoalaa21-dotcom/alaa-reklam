@@ -19,7 +19,7 @@ jobs:
       - name: 🟢 Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: 📦 1. Install Dependencies
@@ -35,6 +35,12 @@ jobs:
 
       - name: 🏗️ 4. Build Application Production Assets
         run: npm run build
+
+      - name: ⚡ 4b. Install, Lint & Build Cloud Functions
+        run: |
+          npm --prefix functions ci
+          npm --prefix functions run lint
+          npm --prefix functions run build
 
       - name: ✅ 5. Verify Build Output Exists
         run: |

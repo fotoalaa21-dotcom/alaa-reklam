@@ -17,6 +17,7 @@ import {
 } from '../adminFirebaseService';
 import { auth } from '../firebase';
 import { getFreshAuthToken } from '../utils/authFetch';
+import { downloadSuperAdminFirestoreBackup } from '../utils/firestoreBackupDownload';
 import { playOrderAlertSound } from '../utils/sound';
 import { downloadFile } from '../utils/downloadHelper';
 import { exportMasterBusinessBackupToXlsxFile } from '../utils/excelProductSync';
@@ -173,6 +174,38 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const isSuperAdmin = currentUser?.role === 'super_admin' || 
     currentUser?.role === 'admin' || 
     Boolean(currentUser?.isAdmin);
+
+  const isSuperAdminOnly = Boolean(
+    currentUser &&
+      (currentUser.role === 'super_admin' ||
+        currentUser.email?.toLowerCase().trim() === 'fotoalaa21@gmail.com' ||
+        (currentUser.isAdmin === true &&
+          (!currentUser.role || currentUser.role === 'admin' || currentUser.role === 'super_admin')))
+  );
+  const [isDownloadingLiveFirestoreBackup, setIsDownloadingLiveFirestoreBackup] = useState(false);
+
+  const handleDownloadLiveFirestoreBackup = async () => {
+    if (!isSuperAdminOnly || isDownloadingLiveFirestoreBackup) return;
+    setIsDownloadingLiveFirestoreBackup(true);
+    try {
+      const result = await downloadSuperAdminFirestoreBackup();
+      showToast?.(
+        isAr
+          ? `تم تنزيل نسخة Firestore الاحتياطية (${result.documentsCount.toLocaleString('en-US')} مستند، ${result.subcollectionsCount.toLocaleString('en-US')} مجموعة فرعية، ${result.readsCount.toLocaleString('en-US')} قراءة) بدون أي مفاتيح سرية.`
+          : `Firestore yedeği indirildi (${result.documentsCount.toLocaleString('en-US')} belge, ${result.subcollectionsCount.toLocaleString('en-US')} alt koleksiyon, ${result.readsCount.toLocaleString('en-US')} okuma).`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast?.(
+        isAr
+          ? `تعذر تنزيل النسخة الاحتياطية: ${err?.message || 'خطأ غير متوقع'}`
+          : `Yedek indirilemedi: ${err?.message || 'Beklenmeyen hata'}`,
+        'error'
+      );
+    } finally {
+      setIsDownloadingLiveFirestoreBackup(false);
+    }
+  };
 
   const [activeSubTab, setActiveSubTab] = useState<MasterSettingsSubTabId>(requestedSubTab || 'general');
 
@@ -4432,6 +4465,26 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {isSuperAdminOnly && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadLiveFirestoreBackup()}
+                    disabled={isDownloadingLiveFirestoreBackup}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+                    title={
+                      isAr
+                        ? 'تصدير نسخة احتياطية JSON من Firestore مباشرة مع المجموعات الفرعية (قراءة فقط وبدون كلمات مرور أو مفاتيح سرية)'
+                        : 'Firestore veritabanını alt koleksiyonlarıyla birlikte salt okunur JSON olarak indir (gizli anahtarlar hariç)'
+                    }
+                  >
+                    <i className={`fas ${isDownloadingLiveFirestoreBackup ? 'fa-spinner fa-spin' : 'fa-download'} text-[11px]`}></i>
+                    <span>
+                      {isDownloadingLiveFirestoreBackup
+                        ? (isAr ? 'جاري التصدير...' : 'İndiriliyor...')
+                        : (isAr ? 'تنزيل نسخة احتياطية' : 'Yedek İndir')}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void fetchBackupHubStatus()}

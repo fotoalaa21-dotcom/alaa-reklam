@@ -456,7 +456,7 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     if (typeof window !== 'undefined' && window.location) {
       return window.location.origin;
     }
-    return 'https://ais-pre-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app';
+    return 'https://alaareklam.com';
   }, []);
 
   // Resolved Parent Site URL (Auto or Custom)
@@ -1372,11 +1372,11 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                   3
                 </div>
                 <div>
-                  <h4 className="font-bold text-white mb-0.5">{isAr ? 'قاعدة بيانات واحدة مركزية' : 'Merkezi Veritabanı'}</h4>
+                  <h4 className="font-bold text-white mb-0.5">{isAr ? 'معمارية Firebase وقواعد البيانات المعزولة' : 'Ortak Auth & İzole Veritabanları'}</h4>
                   <p className="text-slate-400 leading-relaxed text-[11px]">
                     {isAr 
-                      ? 'جميع المواقع تتشارك مشروع Firestore المركزي alaa-reklam لضمان عدم تكرار الحسابات وسهولة الإدارة المالية.'
-                      : 'Tüm siteler alaa-reklam Firestore projesini paylaşarak hesapların ve finansın tek yerden yönetilmesini sağlar.'}
+                      ? 'تتشارك المنصات الفرعية تسجيل الدخول الموحد (Firebase Auth في مشروع alaa-reklam)، بينما يحتفظ كل موقع فرعي بقاعدة Firestore معزولة (databaseId خاص به) مع مزامنة الطلبات والاشتراكات عبر API آمن.'
+                      : 'Tüm siteler ortak Firebase Auth (alaa-reklam) oturumunu paylaşırken, her alt site kendi izole Firestore veritabanını (ayrı databaseId) kullanır.'}
                   </p>
                 </div>
               </div>
@@ -1386,19 +1386,36 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
               <button
                 type="button"
                 onClick={() => {
-                  const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(config, null, 2));
+                  const { syncApiKey: _omittedSyncKey, ...safeExportConfig } = config;
+                  const sanitizedExport = {
+                    ...safeExportConfig,
+                    subsites: Array.isArray(config.subsites)
+                      ? config.subsites.map((sub: any) => {
+                          if (!sub || typeof sub !== 'object') return sub;
+                          const { apiKey: _k, syncApiKey: _sk, ...rest } = sub;
+                          return rest;
+                        })
+                      : [],
+                    securityNote: 'Secret API keys (syncApiKey / per-subsite keys) are excluded from JSON exports.'
+                  };
+                  const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(sanitizedExport, null, 2));
                   const downloadAnchor = document.createElement('a');
                   downloadAnchor.setAttribute("href", dataStr);
                   downloadAnchor.setAttribute("download", `subsite_sync_config_${new Date().toISOString().split('T')[0]}.json`);
                   document.body.appendChild(downloadAnchor);
                   downloadAnchor.click();
                   downloadAnchor.remove();
-                  showToast(isAr ? '📥 تم تصدير نسخة احتياطية من الإعدادات' : '📥 Yedek dosyası indirildi', 'success');
+                  showToast(
+                    isAr
+                      ? '📥 تم تصدير إعدادات الربط (تم استبعاد المفاتيح السرية لحمايتها)'
+                      : '📥 Yapılandırma indirildi (gizli anahtarlar güvenlik için hariç tutuldu)',
+                    'success'
+                  );
                 }}
                 className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer border border-slate-700"
               >
                 <i className="fas fa-download"></i>
-                <span>{isAr ? 'تصدير إعدادات الربط (JSON)' : 'Yapılandırmayı İndir'}</span>
+                <span>{isAr ? 'تصدير إعدادات الربط (JSON آمن)' : 'Yapılandırmayı İndir'}</span>
               </button>
             </div>
           </div>
@@ -1593,15 +1610,15 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                     setConfig(prev => ({
                       ...prev,
                       autoDetectParentUrl: false,
-                      parentSiteUrl: 'https://ais-dev-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app'
+                      parentSiteUrl: 'http://localhost:3000'
                     }));
-                    showToast(isAr ? '🧪 تم اختيار رابط بيئة التطوير (Development)' : '🧪 Development adresi seçildi', 'info');
+                    showToast(isAr ? '🧪 تم اختيار رابط التطوير المحلي (Localhost)' : '🧪 Yerel geliştirme adresi seçildi', 'info');
                   }}
                   className="p-3 text-start bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 rounded-2xl cursor-pointer transition-all"
                 >
-                  <span className="text-[11px] font-black text-amber-700 block">🧪 {isAr ? 'بيئة التطوير (Dev URL)' : 'Geliştirme'}</span>
+                  <span className="text-[11px] font-black text-amber-700 block">🧪 {isAr ? 'التطوير المحلي (Local Dev)' : 'Yerel Geliştirme'}</span>
                   <span className="text-[10px] text-slate-500 font-mono truncate block mt-0.5">
-                    ais-dev-...europe-west2.run.app
+                    http://localhost:3000
                   </span>
                 </button>
 
@@ -1610,16 +1627,16 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                   onClick={() => {
                     setConfig(prev => ({
                       ...prev,
-                      autoDetectParentUrl: false,
-                      parentSiteUrl: 'https://ais-pre-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app'
+                      autoDetectParentUrl: true,
+                      parentSiteUrl: detectedOrigin
                     }));
-                    showToast(isAr ? '👁️ تم اختيار رابط بيئة المعاينة (Preview)' : '👁️ Preview adresi seçildi', 'info');
+                    showToast(isAr ? '👁️ تم تفعيل الاكتشاف التلقائي للرابط الحالي' : '👁️ Mevcut alan adı otomatik algılandı', 'info');
                   }}
                   className="p-3 text-start bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-2xl cursor-pointer transition-all"
                 >
-                  <span className="text-[11px] font-black text-blue-700 block">👁️ {isAr ? 'بيئة المعاينة المشتركة (Shared)' : 'Önizleme'}</span>
+                  <span className="text-[11px] font-black text-blue-700 block">👁️ {isAr ? 'النطاق الحالي (Auto Detect)' : 'Mevcut Alan Adı'}</span>
                   <span className="text-[10px] text-slate-500 font-mono truncate block mt-0.5">
-                    ais-pre-...europe-west2.run.app
+                    {detectedOrigin}
                   </span>
                 </button>
 
@@ -1629,15 +1646,15 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                     setConfig(prev => ({
                       ...prev,
                       autoDetectParentUrl: false,
-                      parentSiteUrl: 'https://alaa-reklam.com'
+                      parentSiteUrl: 'https://alaareklam.com'
                     }));
                     showToast(isAr ? '🌐 تم اختيار الدومين الرسمي (Production)' : '🌐 Production adresi seçildi', 'info');
                   }}
                   className="p-3 text-start bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded-2xl cursor-pointer transition-all"
                 >
-                  <span className="text-[11px] font-black text-emerald-700 block">🌐 {isAr ? 'الدومين الرسمي (alaa-reklam.com)' : 'Canlı Alan Adı'}</span>
+                  <span className="text-[11px] font-black text-emerald-700 block">🌐 {isAr ? 'الدومين الرسمي (alaareklam.com)' : 'Canlı Alan Adı'}</span>
                   <span className="text-[10px] text-slate-500 font-mono truncate block mt-0.5">
-                    https://alaa-reklam.com
+                    https://alaareklam.com
                   </span>
                 </button>
               </div>
@@ -2161,7 +2178,7 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
               value={originsText}
               onChange={(e) => setOriginsText(e.target.value)}
               className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-hidden"
-              placeholder="https://menu.alaareklam.com&#10;https://b2b.alaareklam.com"
+              placeholder="https://menu.alaareklam.com&#10;https://linko.alaareklam.com&#10;https://sitepilot.alaareklam.com"
             />
             <p className="text-[11px] text-slate-400">
               {isAr ? 'أدخل نطاقاً واحداً في كل سطر. سيتم رفض أي طلب قادم من نطاق غير موجود في هذه القائمة.' : 'Her satıra bir alan adı girin.'}

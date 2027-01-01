@@ -346,7 +346,7 @@ export function registerPublicSeoRoutes(app: express.Express, ctx: ServerContext
   // XML Sitemap Endpoint for SEO and Search Engine Crawlers (Unified, Dynamic, Slug-Matched & Trilingual hreflang)
   app.get('/sitemap.xml', async (_req, res) => {
     try {
-      const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+      const baseUrl = (process.env.SITE_URL || 'https://alaareklam.com').trim().replace(/\/$/, '');
       const todayIso = new Date().toISOString().split('T')[0];
 
       let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
@@ -448,7 +448,7 @@ export function registerPublicSeoRoutes(app: express.Express, ctx: ServerContext
   // Dynamic robots.txt Endpoint complying with search & AI answer engines
   app.get('/robots.txt', (_req, res) => {
     try {
-      const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+      const baseUrl = (process.env.SITE_URL || 'https://alaareklam.com').trim().replace(/\/$/, '');
       const txt = [
         'User-agent: *',
         'Allow: /',
@@ -497,7 +497,7 @@ export function registerPublicSeoRoutes(app: express.Express, ctx: ServerContext
 
   // AI Search Engine Discovery Endpoint (llms.txt standard)
   app.get('/llms.txt', (_req, res) => {
-    const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+    const baseUrl = (process.env.SITE_URL || 'https://alaareklam.com').trim().replace(/\/$/, '');
     const md = [
       '# Alaa Reklam | علاء ريكلام',
       '',

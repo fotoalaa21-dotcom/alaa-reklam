@@ -202,7 +202,7 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
       }
 
       await hydrateProviderEnvSecrets(activeProvider, mode);
-      const siteUrl = String(process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/+$/, '');
+      const siteUrl = String(process.env.SITE_URL || 'https://alaareklam.com').trim().replace(/\/+$/, '');
       const returnTokenQuery = (!orderData.userId && orderData.trackingToken)
         ? `&token=${encodeURIComponent(String(orderData.trackingToken))}`
         : '';

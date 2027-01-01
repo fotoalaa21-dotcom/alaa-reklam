@@ -2379,8 +2379,10 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
       }
 
       const protocol = req.headers["x-forwarded-proto"] || req.protocol || "https";
-      const host = req.get("host") || "ais-pre-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app";
-      const detectedParentUrl = `${protocol}://${host}`;
+      const reqHost = req.get("host");
+      const detectedParentUrl = reqHost
+        ? `${protocol}://${reqHost}`
+        : String(process.env.SITE_URL || "https://alaareklam.com").trim().replace(/\/+$/, "");
       const callerLabel = isSaasServer ? "خادم موقع فرعي (ALAA_SAAS_API_SECRET)" : (subsiteName || "لوحة الإدارة");
 
       void recordSubsiteEvent({

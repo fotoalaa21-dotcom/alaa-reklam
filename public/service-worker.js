@@ -91,16 +91,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // CRITICAL: NEVER intercept Vite dev server, ES module scripts, CSS/JSON module imports, or AI Studio preview requests
-  // Intercepting ES module imports (/index.css, /firebase-applet-config.json, /*.tsx) strips Sec-Fetch-Dest: script
-  if (
+  // CRITICAL: NEVER intercept Vite dev server, ES module source imports, or AI Studio preview requests,
+  // while still allowing production hashed build assets (/assets/*.js, /assets/*.css) to reach Strategy D1.
+  const isLocalOrPreviewHost =
     url.hostname === 'localhost' ||
     url.hostname === '127.0.0.1' ||
     url.hostname.startsWith('ais-dev-') ||
-    url.hostname.startsWith('ais-pre-') ||
-    request.destination === 'script' ||
-    request.destination === 'worker' ||
-    request.destination === 'style' ||
+    url.hostname.startsWith('ais-pre-');
+  const isProductionHashedAsset =
+    url.pathname.startsWith('/assets/') &&
+    /\.(js|css|webp|png|jpg|jpeg|svg|woff2?)(\?|$)/i.test(url.pathname);
+
+  if (
+    isLocalOrPreviewHost ||
+    (!isProductionHashedAsset && (
+      request.destination === 'script' ||
+      request.destination === 'worker' ||
+      request.destination === 'style' ||
+      /\.(tsx?|jsx?|mts|css|json)(\?|$)/i.test(url.pathname)
+    )) ||
     url.pathname.startsWith('/@') ||
     url.pathname.includes('/@vite/') ||
     url.pathname.includes('/@fs/') ||
@@ -112,7 +121,6 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/utils/') ||
     url.pathname.startsWith('/hooks/') ||
     url.pathname.startsWith('/node_modules/') ||
-    /\.(tsx?|jsx?|mts|css|json)(\?|$)/i.test(url.pathname) ||
     url.searchParams.has('v') ||
     url.searchParams.has('t') ||
     url.searchParams.has('import')
@@ -217,7 +225,7 @@ self.addEventListener('fetch', (event) => {
                 <div style="font-size: 48px;">📶</div>
                 <h1>أنت غير متصل بالإنترنت</h1>
                 <p>يرجى التحقق من اتصالك بالإنترنت وإعادة المحاولة لتصفح كامل منتجات وخدمات مطبعة العلاء.</p>
-                <button class="btn" onclick="window.location.reload()">إعادة المحاولة 🔄</button>
+                <a href="" class="btn" style="display:inline-block;text-decoration:none;">إعادة المحاولة 🔄</a>
               </div>
             </body>
             </html>`,

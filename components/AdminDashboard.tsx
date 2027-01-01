@@ -59,6 +59,7 @@ import { sendOrderStatusFCMNotification } from '../fcm';
 import { doc, updateDoc, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { authFetch } from '../utils/authFetch';
+import { downloadSuperAdminFirestoreBackup } from '../utils/firestoreBackupDownload';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { triggerNewOrderAlerts } from '../utils/adminAlerts';
 import { SubsiteLaunchPanel } from './SubsiteLaunchPanel';
@@ -618,6 +619,38 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   const headerSearchRef = React.useRef<HTMLDivElement | null>(null);
   const lastTrackedTabRef = React.useRef<{ tab: string; subView: string }>({ tab: activeTab, subView: productSubView });
   const isPoppingHistoryRef = React.useRef(false);
+
+  const isSuperAdminOnly = Boolean(
+    currentUser &&
+      (currentUser.role === 'super_admin' ||
+        currentUser.email?.toLowerCase().trim() === 'fotoalaa21@gmail.com' ||
+        (currentUser.isAdmin === true &&
+          (!currentUser.role || currentUser.role === 'admin' || currentUser.role === 'super_admin')))
+  );
+  const [isDownloadingFirestoreBackup, setIsDownloadingFirestoreBackup] = useState(false);
+
+  const handleDownloadFirestoreBackup = async () => {
+    if (!isSuperAdminOnly || isDownloadingFirestoreBackup) return;
+    setIsDownloadingFirestoreBackup(true);
+    try {
+      const result = await downloadSuperAdminFirestoreBackup();
+      showToast(
+        lang === 'ar'
+          ? `تم تنزيل النسخة الاحتياطية بنجاح (${result.documentsCount.toLocaleString('en-US')} مستند، ${result.subcollectionsCount.toLocaleString('en-US')} مجموعة فرعية، ${result.readsCount.toLocaleString('en-US')} قراءة) دون تضمين أي مفاتيح سرية.`
+          : `Yedek başarıyla indirildi (${result.documentsCount.toLocaleString('en-US')} belge, ${result.subcollectionsCount.toLocaleString('en-US')} alt koleksiyon, ${result.readsCount.toLocaleString('en-US')} okuma).`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(
+        lang === 'ar'
+          ? `تعذر تنزيل النسخة الاحتياطية: ${err?.message || 'خطأ غير متوقع'}`
+          : `Yedek indirilemedi: ${err?.message || 'Beklenmeyen hata'}`,
+        'error'
+      );
+    } finally {
+      setIsDownloadingFirestoreBackup(false);
+    }
+  };
 
   React.useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -5275,6 +5308,27 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                      >
                        <i className="fas fa-crown text-zinc-500 text-xs"></i>
                        <span>{lang === 'ar' ? 'الهوية والصور' : 'Marka Stüdyosu'}</span>
+                     </button>
+                   )}
+
+                   {isSuperAdminOnly && (
+                     <button
+                       type="button"
+                       onClick={() => void handleDownloadFirestoreBackup()}
+                       disabled={isDownloadingFirestoreBackup}
+                       className="h-9 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/90 font-semibold text-xs rounded-lg transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:opacity-60"
+                       title={
+                         lang === 'ar'
+                           ? 'تصدير نسخة احتياطية JSON لقاعدة بيانات Firestore مع المجموعات الفرعية (قراءة فقط وبدون أي مفاتيح سرية)'
+                           : 'Firestore veritabanını alt koleksiyonlarıyla birlikte salt okunur JSON olarak indir (gizli anahtarlar hariç)'
+                       }
+                     >
+                       <i className={`fas ${isDownloadingFirestoreBackup ? 'fa-spinner fa-spin' : 'fa-download'} text-emerald-700 text-xs`}></i>
+                       <span>
+                         {isDownloadingFirestoreBackup
+                           ? (lang === 'ar' ? 'جاري التصدير...' : 'İndiriliyor...')
+                           : (lang === 'ar' ? 'تنزيل نسخة احتياطية' : 'Yedek İndir')}
+                       </span>
                      </button>
                    )}
 

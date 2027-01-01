@@ -1,4 +1,5 @@
 import express from "express";
+import type { CollectionReference } from "firebase-admin/firestore";
 import fs from "fs";
 import path from "path";
 import type { ServerContext } from "../context";
@@ -14,6 +15,12 @@ import {
   computeNextPacificMidnightReset,
   getServerFirestoreMeterSnapshot,
 } from "../../utils/serverFirestoreMeter";
+import {
+  isExcludedCollection,
+  isExcludedDocumentPath,
+  sanitizeBackupDocumentData,
+  type BackupSanitizationStats,
+} from "../../utils/firestoreBackupSanitizer";
 
 export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContext) {
   const {
@@ -289,6 +296,201 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
     } catch (err: any) {
       console.error("Error creating purge backup:", err);
       return res.status(500).json({ error: "Failed to generate backup JSON" });
+    }
+  });
+
+  // 🛡️ SUPER ADMIN ONLY: Read-only full Firestore JSON backup (root collections + recursive subcollections)
+  // Strictly read-only (never mutates/deletes any Firestore doc) and strips all passwords, tokens, and secret keys.
+  let isFirestoreBackupInFlight = false;
+  let lastFirestoreBackupAtMs = 0;
+  const FIRESTORE_BACKUP_COOLDOWN_MS = 15_000;
+  const MAX_BACKUP_SUBCOLLECTION_DEPTH = 8;
+  const BACKUP_DOC_CONCURRENCY = 15;
+
+  app.get("/api/admin/firestore-backup", requireSuperAdmin, async (req, res) => {
+    if (!adminDb) {
+      return res.status(503).json({ error: "قاعدة البيانات غير متاحة حالياً من الخادم." });
+    }
+
+    if (isFirestoreBackupInFlight) {
+      return res.status(429).json({
+        error: "هناك عملية نسخ احتياطي جارية بالفعل حالياً. يرجى الانتظار حتى تكتمل.",
+      });
+    }
+
+    const nowMs = Date.now();
+    const remainingCooldownMs = FIRESTORE_BACKUP_COOLDOWN_MS - (nowMs - lastFirestoreBackupAtMs);
+    if (remainingCooldownMs > 0) {
+      const waitSec = Math.ceil(remainingCooldownMs / 1000);
+      return res.status(429).json({
+        error: `يرجى الانتظار ${waitSec} ثانية قبل تنزيل نسخة احتياطية جديدة لحماية حصة القراءة.`,
+      });
+    }
+
+    isFirestoreBackupInFlight = true;
+    try {
+      const stats: BackupSanitizationStats = {
+        redactedFieldsCount: 0,
+        excludedCollections: [],
+        excludedDocuments: [],
+      };
+      const excludedCollectionsSet = new Set<string>();
+      const excludedDocumentsSet = new Set<string>();
+
+      let estimatedFirestoreReads = 0;
+      let totalDocumentsExported = 0;
+      let totalSubcollectionsExported = 0;
+
+      const exportCollectionRecursive = async (
+        colRef: CollectionReference,
+        depth: number
+      ): Promise<Record<string, { data: Record<string, unknown>; subcollections?: Record<string, unknown> }>> => {
+        if (depth > MAX_BACKUP_SUBCOLLECTION_DEPTH) {
+          return {};
+        }
+
+        const snap = await colRef.get();
+        // Firestore bills 1 read per returned document (minimum 1 read for an empty query)
+        estimatedFirestoreReads += Math.max(1, snap.size);
+
+        const collectionResult: Record<
+          string,
+          { data: Record<string, unknown>; subcollections?: Record<string, unknown> }
+        > = {};
+
+        for (let i = 0; i < snap.docs.length; i += BACKUP_DOC_CONCURRENCY) {
+          const chunk = snap.docs.slice(i, i + BACKUP_DOC_CONCURRENCY);
+          const processed = await Promise.all(
+            chunk.map(async (docSnap) => {
+              const docPath = docSnap.ref.path;
+              if (isExcludedDocumentPath(docPath)) {
+                excludedDocumentsSet.add(docPath);
+                return null;
+              }
+
+              const sanitizedData = sanitizeBackupDocumentData(
+                docSnap.data() as Record<string, unknown>,
+                stats
+              );
+
+              const subCollections = await docSnap.ref.listCollections();
+              const subcollectionsOut: Record<string, unknown> = {};
+
+              for (const subColRef of subCollections) {
+                if (isExcludedCollection(subColRef.id)) {
+                  excludedCollectionsSet.add(subColRef.id);
+                  continue;
+                }
+                const subData = await exportCollectionRecursive(subColRef, depth + 1);
+                subcollectionsOut[subColRef.id] = subData;
+                totalSubcollectionsExported += 1;
+              }
+
+              const entry: {
+                data: Record<string, unknown>;
+                subcollections?: Record<string, unknown>;
+              } = {
+                data: sanitizedData,
+              };
+
+              if (Object.keys(subcollectionsOut).length > 0) {
+                entry.subcollections = subcollectionsOut;
+              }
+
+              return { id: docSnap.id, entry };
+            })
+          );
+
+          for (const item of processed) {
+            if (!item) continue;
+            collectionResult[item.id] = item.entry;
+            totalDocumentsExported += 1;
+          }
+        }
+
+        return collectionResult;
+      };
+
+      const rootCollections = await adminDb.listCollections();
+      const exportedCollections: Record<string, unknown> = {};
+
+      for (const rootColRef of rootCollections) {
+        if (isExcludedCollection(rootColRef.id)) {
+          excludedCollectionsSet.add(rootColRef.id);
+          continue;
+        }
+        exportedCollections[rootColRef.id] = await exportCollectionRecursive(rootColRef, 0);
+      }
+
+      stats.excludedCollections = Array.from(excludedCollectionsSet).sort();
+      stats.excludedDocuments = Array.from(excludedDocumentsSet).sort();
+
+      if (estimatedFirestoreReads > 0) {
+        trackServerFirestoreOp?.("admin:firestore-full-backup", "read", estimatedFirestoreReads);
+      }
+      lastFirestoreBackupAtMs = Date.now();
+
+      const exportedAt = new Date().toISOString();
+      const timestampTag = exportedAt.slice(0, 16).replace("T", "_").replace(":", "-");
+      const filename = `alaa-firestore-backup-${timestampTag}.json`;
+      const callerEmail = String((req as any).user?.email || "super_admin");
+      const collectionsCount = Object.keys(exportedCollections).length;
+
+      const payload = {
+        _meta: {
+          formatVersion: "1.0",
+          exportedAt,
+          readOnly: true,
+          projectId: adminProjectId || "alaa-reklam",
+          databaseId: adminDatabaseId || "(default)",
+          exportedBy: callerEmail,
+          collectionsCount,
+          subcollectionsCount: totalSubcollectionsExported,
+          documentsCount: totalDocumentsExported,
+          estimatedFirestoreReads,
+          redactedFieldsCount: stats.redactedFieldsCount,
+          excludedCollections: stats.excludedCollections,
+          excludedDocuments: stats.excludedDocuments,
+        },
+        collections: exportedCollections,
+      };
+
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+      res.setHeader("X-Backup-Collections", String(collectionsCount));
+      res.setHeader("X-Backup-Subcollections", String(totalSubcollectionsExported));
+      res.setHeader("X-Backup-Documents", String(totalDocumentsExported));
+      res.setHeader("X-Backup-Reads", String(estimatedFirestoreReads));
+      res.setHeader("X-Backup-Redacted-Fields", String(stats.redactedFieldsCount));
+      res.setHeader(
+        "Access-Control-Expose-Headers",
+        "Content-Disposition, X-Backup-Collections, X-Backup-Subcollections, X-Backup-Documents, X-Backup-Reads, X-Backup-Redacted-Fields"
+      );
+
+      return res.status(200).send(JSON.stringify(payload, null, 2));
+    } catch (err: any) {
+      const errMsg = String(err?.message || "");
+      console.error("Error generating Super Admin Firestore backup:", err);
+      if (
+        err?.code === 8 ||
+        errMsg.includes("RESOURCE_EXHAUSTED") ||
+        errMsg.toLowerCase().includes("quota")
+      ) {
+        return res.status(429).json({
+          error: "تم الوصول إلى الحد اليومي لقراءات Firestore. يرجى المحاولة بعد تجدد الحصة اليومية.",
+        });
+      }
+      if (err?.code === 7 || errMsg.includes("PERMISSION_DENIED")) {
+        return res.status(503).json({
+          error: "تعذر قراءة Firestore من الخادم بسبب صلاحيات حساب الخدمة (IAM).",
+        });
+      }
+      return res.status(500).json({
+        error: getFriendlyServerErrorMessage(err, "فشل تصدير النسخة الاحتياطية من Firestore."),
+      });
+    } finally {
+      isFirestoreBackupInFlight = false;
     }
   });
 

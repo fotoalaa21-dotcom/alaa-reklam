@@ -7,19 +7,6 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    // Helper: Check if the user is authorized Admin or Staff via verified custom claims
-    function isAdmin() {
-      return request.auth != null && (
-        request.auth.token.admin == true ||
-        (request.auth.token.email == 'fotoalaa21@gmail.com' && request.auth.token.email_verified == true) ||
-        request.auth.token.role in [
-          'super_admin', 'sales', 'designer', 'production',
-          'finance', 'accountant', 'support', 'content_manager',
-          'warehouse', 'cashier', 'marketing', 'viewer'
-        ]
-      );
-    }
-
     // Helper: Check if the user is authorized operational/financial order staff
     // Aligned with firestore.rules orders read roles (excludes viewer, marketing, content_manager)
     function isOrderStaff() {

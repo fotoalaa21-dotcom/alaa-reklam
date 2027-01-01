@@ -6,7 +6,8 @@ if (getApps().length === 0) {
   initializeApp();
 }
 
-const db = getFirestore();
+const DATABASE_ID = "ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae";
+const db = getFirestore(DATABASE_ID);
 
 // Status labels in Arabic
 const ORDER_STATUS_NAMES_AR: Record<string, string> = {
@@ -69,7 +70,7 @@ function buildMessage(
   const statusName = isAr
     ? (ORDER_STATUS_NAMES_AR[newStatus] || newStatus)
     : (ORDER_STATUS_NAMES_TR[newStatus] || newStatus);
-  const trackingUrl = `https://alaa-reklam.com/?track=${encodeURIComponent(orderId)}`;
+  const trackingUrl = `https://alaareklam.com/?track=${encodeURIComponent(orderId)}`;
 
   // Summarize items with localized title priority (TR: title -> titleAr, AR: titleAr -> title)
   let itemsSummary = "";
@@ -159,7 +160,8 @@ function buildMessage(
  */
 export const onOrderStatusChanged = onDocumentUpdated(
   {
-    document: "orders/{orderId}"
+    document: "orders/{orderId}",
+    database: DATABASE_ID
   },
   async (event) => {
     const beforeData = event.data?.before.data();

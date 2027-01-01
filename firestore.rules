@@ -115,8 +115,21 @@ service cloud.firestore {
         resource.data.uid == request.auth.uid
       ));
 
-      // Customer orders are created strictly by the backend server (/api/create-order via Admin SDK)
-      allow create: if hasStaffRole(['super_admin', 'sales', 'cashier']);
+      // Customer orders are created strictly by the backend server (/api/create-order via Admin SDK).
+      // Staff direct creation (sales/cashier/super_admin) requires core fields and valid non-negative financials.
+      allow create: if hasStaffRole(['super_admin', 'sales', 'cashier'])
+        && request.resource.data.keys().hasAll(['id', 'customerName', 'customerPhone', 'items', 'status', 'paymentStatus'])
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() > 0
+        && request.resource.data.customerPhone is string
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && (!('totalAmount' in request.resource.data) || (request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0))
+        && (!('totalPrice' in request.resource.data) || (request.resource.data.totalPrice is number && request.resource.data.totalPrice >= 0))
+        && (!('total' in request.resource.data) || (request.resource.data.total is number && request.resource.data.total >= 0))
+        && (!('subtotal' in request.resource.data) || (request.resource.data.subtotal is number && request.resource.data.subtotal >= 0))
+        && (!('paidAmount' in request.resource.data) || (request.resource.data.paidAmount is number && request.resource.data.paidAmount >= 0))
+        && (!('discountAmount' in request.resource.data) || (request.resource.data.discountAmount is number && request.resource.data.discountAmount >= 0));
 
       // Sales, Cashier, Designer & Production can only update operational stage, notes, and design files (no financial or ownership tampering; financial updates go strictly via server)
       allow update: if isSuperAdmin() || (

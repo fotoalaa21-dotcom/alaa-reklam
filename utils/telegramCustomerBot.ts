@@ -337,9 +337,9 @@ export function getProductTitle(p: Product, lang: BotLang): string {
 export function buildMainMenuKeyboard(
   lang: BotLang,
   isStaff: boolean,
-  siteUrl: string = 'https://alaa-reklam.com'
+  siteUrl: string = 'https://alaareklam.com'
 ): Record<string, unknown> {
-  const cleanUrl = siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaa-reklam.com';
+  const cleanUrl = siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaareklam.com';
   const labels = {
     ar: {
       cats: '🗂️ أقسام المتجر والمنتجات والأسعار',
@@ -439,7 +439,7 @@ let botProfileSettings: TelegramBotProfileSettings = {
     '👇 Başlamak için aşağıdaki START (Başlat) butonuna tıklayın.',
   ].join('\n'),
   customWelcomeNote: '',
-  supportWebsite: 'https://alaa-reklam.com',
+  supportWebsite: 'https://alaareklam.com',
   enableCustomerBot: true,
   enableOrderAlerts: true,
   defaultLanguage: 'auto',
@@ -474,7 +474,7 @@ export function setTelegramBotProfileSettings(updates: Partial<TelegramBotProfil
   if (typeof updates.supportWebsite === 'string') {
     const cleanUrl = updates.supportWebsite.trim().slice(0, 200);
     if (!cleanUrl || /^https?:\/\//i.test(cleanUrl)) {
-      botProfileSettings.supportWebsite = cleanUrl || 'https://alaa-reklam.com';
+      botProfileSettings.supportWebsite = cleanUrl || 'https://alaareklam.com';
     }
   }
   if (typeof updates.enableCustomerBot === 'boolean') {
@@ -498,7 +498,7 @@ export function buildWelcomeHtml(senderName: string, lang: BotLang, isStaff: boo
   const safeName = escapeTelegramHtml(senderName || (lang === 'tr' ? 'Değerli Müşterimiz' : lang === 'en' ? 'Valued Customer' : 'عميلنا العزيز'));
   const resolvedSiteUrl = botProfileSettings.supportWebsite && /^https?:\/\//i.test(botProfileSettings.supportWebsite)
     ? botProfileSettings.supportWebsite
-    : siteUrl || 'https://alaa-reklam.com';
+    : siteUrl || 'https://alaareklam.com';
   const safeUrl = escapeTelegramHtml(resolvedSiteUrl);
   const activeTitle = escapeTelegramHtml(
     lang === 'tr'
@@ -753,7 +753,7 @@ export function buildUmbrellaProductsPayload(
       ? '🛒 View Photos & Order Online in Store'
       : '🛒 مشاهدة القسم كامل والشراء المباشر من المتجر';
 
-  const cleanUrl = siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaa-reklam.com';
+  const cleanUrl = siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaareklam.com';
 
   return {
     html,
@@ -780,7 +780,7 @@ export function buildProductPhotoCardPayload(
   const product = catalog.products.find((p) => Number(p.id) === Number(productId));
   if (!product) return null;
 
-  const cleanBaseUrl = (siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaa-reklam.com').replace(/\/$/, '');
+  const cleanBaseUrl = (siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaareklam.com').replace(/\/$/, '');
   const productUrl = `${cleanBaseUrl}/?product=${encodeURIComponent(String(product.id))}`;
   const rawImg = String(
     product.image ||
@@ -881,7 +881,7 @@ export function buildBestsellersPayload(
   lang: BotLang,
   siteUrl: string
 ): { html: string; replyMarkup: Record<string, unknown> } {
-  const cleanUrl = siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaa-reklam.com';
+  const cleanUrl = siteUrl && /^https?:\/\//i.test(siteUrl) ? siteUrl : 'https://alaareklam.com';
   const featured = catalog.products
     .filter((p) => Boolean((p as any).isPopular || (p as any).isFeatured || (p as any).badgeAr) || Number(p.price) > 0)
     .slice(0, 8);

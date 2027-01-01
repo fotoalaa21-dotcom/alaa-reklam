@@ -76,9 +76,9 @@ export const SEOHelmet: React.FC<SEOProps> = ({
   const formattedKeywords = Array.isArray(keywords) ? keywords.join(', ') : keywords;
   const metaKeywords = formattedKeywords ? `${formattedKeywords}, ${defaultKeywords}` : defaultKeywords;
 
-  const rawSiteBaseUrl = ((import.meta as any).env?.VITE_SITE_URL || 'https://alaa-reklam.com').replace(/\/+$/, '');
+  const rawSiteBaseUrl = ((import.meta as any).env?.VITE_SITE_URL || 'https://alaareklam.com').replace(/\/+$/, '');
   const siteBaseUrl = rawSiteBaseUrl.startsWith('http://localhost')
-    ? 'https://alaa-reklam.com'
+    ? 'https://alaareklam.com'
     : rawSiteBaseUrl.replace(/^http:\/\//i, 'https://');
 
   const resolvedOgImage = image

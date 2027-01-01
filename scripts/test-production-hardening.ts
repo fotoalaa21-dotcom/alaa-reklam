@@ -112,8 +112,8 @@ async function run() {
   };
   const fakeCtx = {
     ip: '127.0.0.1',
-    callbackUrl: 'https://alaa-reklam.com/api/webhooks/payment/test',
-    returnUrl: 'https://alaa-reklam.com/#/payment/result',
+    callbackUrl: 'https://alaareklam.com/api/webhooks/payment/test',
+    returnUrl: 'https://alaareklam.com/#/payment/result',
   };
 
   for (const [label, provider] of [

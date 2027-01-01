@@ -1391,7 +1391,7 @@ export const SUBSITE_SYNC_DOC_ID = 'subsite_sync';
 
 export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
   syncApiKey: '',
-  parentSiteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://alaa-reklam.com',
+  parentSiteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://alaareklam.com',
   autoDetectParentUrl: true,
   environmentMode: 'auto',
   enableLoginSync: true,
@@ -1399,8 +1399,8 @@ export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
   enableStockSync: true,
   allowedOrigins: [
     'https://menu.alaareklam.com',
-    'https://b2b.alaareklam.com',
-    'https://istanbul.alaareklam.com',
+    'https://linko.alaareklam.com',
+    'https://sitepilot.alaareklam.com',
     'http://localhost:3000',
     'http://localhost:5173'
   ],
@@ -1409,6 +1409,21 @@ export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
   tokenExpiryHours: 24,
   keyLastRotatedAt: new Date().toISOString()
 };
+
+function sanitizeSubsiteSyncForBrowserStorage(config: SubsiteSyncConfig): SubsiteSyncConfig {
+  const { syncApiKey: _omittedKey, ...safeConfig } = config;
+  return {
+    ...safeConfig,
+    syncApiKey: '',
+    subsites: Array.isArray(config.subsites)
+      ? config.subsites.map((sub: any) => {
+          if (!sub || typeof sub !== 'object') return sub;
+          const { apiKey: _subKey, syncApiKey: _subSyncKey, ...safeSub } = sub;
+          return safeSub;
+        })
+      : []
+  };
+}
 
 
 /**
@@ -1427,7 +1442,7 @@ export async function getSubsiteSyncFromFirestore(): Promise<SubsiteSyncConfig> 
         subsites: Array.isArray(data.subsites) ? data.subsites : DEFAULT_SUBSITE_SYNC_CONFIG.subsites
       };
       try {
-        localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(merged));
+        localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(sanitizeSubsiteSyncForBrowserStorage(merged)));
       } catch (_) {}
       return merged;
     }
@@ -1435,11 +1450,11 @@ export async function getSubsiteSyncFromFirestore(): Promise<SubsiteSyncConfig> 
     console.warn("Could not fetch subsite_sync from Firestore, checking local storage:", error);
   }
 
-  // Local fallback
+  // Local fallback (never retain plaintext syncApiKey in browser storage)
   try {
     const saved = localStorage.getItem('alaa_subsite_sync_config');
     if (saved) {
-      return { ...DEFAULT_SUBSITE_SYNC_CONFIG, ...JSON.parse(saved) };
+      return sanitizeSubsiteSyncForBrowserStorage({ ...DEFAULT_SUBSITE_SYNC_CONFIG, ...JSON.parse(saved) });
     }
   } catch (_) {}
 
@@ -1448,7 +1463,7 @@ export async function getSubsiteSyncFromFirestore(): Promise<SubsiteSyncConfig> 
 
 
 /**
- * Saves Subsite Sync Configuration to Firestore and updates LocalStorage
+ * Saves Subsite Sync Configuration to Firestore and updates LocalStorage (without secret keys)
  */
 export async function saveSubsiteSyncToFirestore(config: SubsiteSyncConfig): Promise<void> {
   const payload = {
@@ -1457,9 +1472,10 @@ export async function saveSubsiteSyncToFirestore(config: SubsiteSyncConfig): Pro
     updatedBy: auth.currentUser?.email || 'admin'
   };
 
-  writeLocalCache(CACHE_KEYS.ADMIN_SUBSITE_SYNC, payload);
+  const browserSafePayload = sanitizeSubsiteSyncForBrowserStorage(payload);
+  writeLocalCache(CACHE_KEYS.ADMIN_SUBSITE_SYNC, browserSafePayload);
   try {
-    localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(payload));
+    localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(browserSafePayload));
   } catch (_) {}
 
   try {
@@ -1480,10 +1496,12 @@ export function listenToSubsiteSync(callback: (config: SubsiteSyncConfig) => voi
 
   const readFallback = (): SubsiteSyncConfig => {
     const stale = readStaleLocalCache<SubsiteSyncConfig>(CACHE_KEYS.ADMIN_SUBSITE_SYNC);
-    if (stale) return { ...DEFAULT_SUBSITE_SYNC_CONFIG, ...stale };
+    if (stale) return sanitizeSubsiteSyncForBrowserStorage({ ...DEFAULT_SUBSITE_SYNC_CONFIG, ...stale });
     try {
       const saved = localStorage.getItem('alaa_subsite_sync_config');
-      return saved ? { ...DEFAULT_SUBSITE_SYNC_CONFIG, ...JSON.parse(saved) } : DEFAULT_SUBSITE_SYNC_CONFIG;
+      return saved
+        ? sanitizeSubsiteSyncForBrowserStorage({ ...DEFAULT_SUBSITE_SYNC_CONFIG, ...JSON.parse(saved) })
+        : DEFAULT_SUBSITE_SYNC_CONFIG;
     } catch {
       return DEFAULT_SUBSITE_SYNC_CONFIG;
     }
@@ -1496,7 +1514,7 @@ export function listenToSubsiteSync(callback: (config: SubsiteSyncConfig) => voi
       forceRefresh
     );
     if (freshCached) {
-      if (active) callback(freshCached);
+      if (active) callback(sanitizeSubsiteSyncForBrowserStorage(freshCached));
       return;
     }
     if (isFirestoreQuotaExhaustedNow()) {
@@ -1515,9 +1533,10 @@ export function listenToSubsiteSync(callback: (config: SubsiteSyncConfig) => voi
           allowedOrigins: Array.isArray(data.allowedOrigins) ? data.allowedOrigins : DEFAULT_SUBSITE_SYNC_CONFIG.allowedOrigins,
           subsites: Array.isArray(data.subsites) ? data.subsites : DEFAULT_SUBSITE_SYNC_CONFIG.subsites
         };
-        writeLocalCache(CACHE_KEYS.ADMIN_SUBSITE_SYNC, merged);
+        const browserSafeMerged = sanitizeSubsiteSyncForBrowserStorage(merged);
+        writeLocalCache(CACHE_KEYS.ADMIN_SUBSITE_SYNC, browserSafeMerged);
         try {
-          localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(merged));
+          localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(browserSafeMerged));
         } catch (_) {}
         if (active) callback(merged);
       } else {

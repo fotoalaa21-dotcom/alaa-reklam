@@ -863,7 +863,7 @@ async function startServer() {
       "default-src 'self'; " +
       scriptSrc +
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; " +
-      "img-src 'self' data: blob: https://images.unsplash.com https://placehold.co https://res.cloudinary.com https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com https://*.firebasestorage.app https://alaa-reklam.com; " +
+      "img-src 'self' data: blob: https://images.unsplash.com https://placehold.co https://res.cloudinary.com https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com https://*.firebasestorage.app https://alaareklam.com https://*.alaareklam.com https://alaa-reklam.com; " +
       "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; " +
       `connect-src 'self' ${connectWsSrc} https://*.googleapis.com https://apis.google.com https://accounts.google.com https://www.google.com https://www.gstatic.com https://ssl.gstatic.com https://*.gstatic.com https://*.firebaseapp.com https://*.web.app https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://images.unsplash.com https://placehold.co https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com https://res.cloudinary.com https://api.cloudinary.com https://docs.google.com https://*.googleusercontent.com https://api.vapi.ai https://*.vapi.ai https://www.google-analytics.com https://api.frankfurter.app https://open.er-api.com; ` +
       "frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://*.google.com; " +
@@ -882,10 +882,13 @@ async function startServer() {
   // Restricts requests ONLY to production domains and authorized Firebase origins.
   // =========================================================================
   const AUTHORIZED_ORIGINS = new Set([
-    "https://alaa-reklam.com",
-    "https://www.alaa-reklam.com",
     "https://alaareklam.com",
     "https://www.alaareklam.com",
+    "https://menu.alaareklam.com",
+    "https://linko.alaareklam.com",
+    "https://sitepilot.alaareklam.com",
+    "https://alaa-reklam.com",
+    "https://www.alaa-reklam.com",
     "https://alaa-reklam.web.app",
     "https://alaa-reklam.firebaseapp.com",
     "https://reklam-alaa.web.app",
@@ -2039,7 +2042,7 @@ async function startServer() {
 
       const userRoleInfo = classifyTelegramUser(chatId, primaryAdminChatId);
       const isStaff = userRoleInfo.isStaffOrAdmin;
-      const siteUrl = process.env.SITE_URL || 'https://alaa-reklam.com';
+      const siteUrl = process.env.SITE_URL || 'https://alaareklam.com';
 
       const mainMenuMarkup = buildMainMenuKeyboard(session.lang, isStaff, siteUrl);
 
@@ -3152,7 +3155,7 @@ async function startServer() {
       }
 
       const recipients = getTelegramRegisteredUsers();
-      const siteUrl = process.env.SITE_URL || 'https://alaa-reklam.com';
+      const siteUrl = process.env.SITE_URL || 'https://alaareklam.com';
 
       const broadcastHtml = [
         `🔥 <b>${escapeTelegramHtml(offerTitle || 'عرض خاص من مطبعة ووكالة علاء ريكلام — ALAA REKLAM')}</b>`,
@@ -5721,7 +5724,7 @@ async function startServer() {
             id: 'domain_settings',
             name: 'Domain Settings, CORS & SSL Security',
             status: 'connected',
-            currentTarget: 'alaa-reklam.com + Authorized Origins',
+            currentTarget: 'alaareklam.com + Authorized Origins',
             includedInBackup: true,
             migrationActionAr: 'عند ربط دومين جديد: أضف اسم الدومين في إعدادات DNS وفي قائمة AUTHORIZED_ORIGINS داخل server.ts.'
           }
@@ -7136,7 +7139,7 @@ async function startServer() {
       }
 
       try {
-        const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+        const baseUrl = (process.env.SITE_URL || 'https://alaareklam.com').trim().replace(/\/$/, '');
         const cleanPath = (req.path || '/').replace(/\/{2,}/g, '/');
         const segments = cleanPath.split('/').filter(Boolean);
 
