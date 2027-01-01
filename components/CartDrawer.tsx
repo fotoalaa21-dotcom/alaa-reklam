@@ -3,7 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { Lang, CartItem, Product } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
-import { getSafeImageSrc } from '../utils/productImageHelper';
+import { getSafeImageSrc, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import { Button, ButtonGroup } from './ui';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -54,7 +55,9 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
   };
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-    e.currentTarget.src = "https://placehold.co/600x400/f8fafc/18181b?text=Alaa+Reklam";
+    if (e.currentTarget.src !== NO_IMAGE_PLACEHOLDER_SVG) {
+      e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
+    }
     e.currentTarget.onerror = null;
   };
 
@@ -77,14 +80,15 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
                 <span>{tr3('سلة المشتريات', 'Sepetim', 'My Cart')}</span>
                 <span className="text-zinc-400 font-mono text-sm tabular-nums">({cart.length})</span>
             </h2>
-            <button 
+            <Button
               type="button"
-              onClick={onClose} 
-              className="w-8 h-8 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+              size="icon-sm"
+              variant="ghost"
+              onClick={onClose}
               aria-label={tr3('إغلاق السلة', 'Sepeti Kapat', 'Close Cart')}
             >
               <i className="fas fa-times text-sm"></i>
-            </button>
+            </Button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
@@ -92,9 +96,9 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
                 <div className="py-16 flex flex-col items-center justify-center text-zinc-400 space-y-4 text-center">
                     <i className="fas fa-shopping-bag text-4xl text-zinc-300"></i>
                     <p className="text-sm text-zinc-600 font-medium">{tr3('السلة فارغة حالياً', 'Sepetiniz boş', 'Your cart is empty')}</p>
-                    <button type="button" onClick={onClose} className="text-orange-600 font-semibold hover:underline text-sm cursor-pointer">
+                    <Button type="button" size="md" variant="default" onClick={onClose}>
                         {tr3('تصفح المنتجات', 'Ürünlere Göz At', 'Browse Products')}
-                    </button>
+                    </Button>
                 </div>
             ) : (
                 <div className="space-y-3">
@@ -189,57 +193,65 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
                     <span>{tr3('المجموع:', 'Toplam:', 'Subtotal:')}</span>
                     <span dir="ltr" className="text-zinc-950 font-extrabold font-mono tabular-nums inline-block">{formatPrice(totalAmount)}</span>
                 </div>
-                <button 
+                <Button
                     type="button"
+                    size="lg"
+                    variant="default"
                     onClick={handleCheckout}
-                    className="w-full bg-orange-600 hover:bg-orange-700 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full"
                 >
                     <span>{tr3('متابعة إتمام الطلب', 'Sepeti Onayla', 'Proceed to Checkout')}</span>
-                </button>
-                <button 
+                </Button>
+                <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
                     onClick={clearCart}
-                    className="w-full text-zinc-500 hover:text-red-600 text-xs font-medium py-1 transition-colors cursor-pointer"
+                    className="w-full text-zinc-500 hover:text-red-600 hover:bg-red-50/70"
                 >
                     {tr3('إفراغ السلة', 'Sepeti Temizle', 'Clear Cart')}
-                </button>
+                </Button>
             </div>
         )}
       </div>
 
       {confirmDeleteId && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-[5000] flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-xs w-full text-center shadow-2xl animate-scale-in text-slate-800">
+          <div className="bg-white rounded-2xl border border-zinc-200 p-6 max-w-xs w-full text-center shadow-2xl animate-scale-in text-zinc-800">
             <div className="w-14 h-14 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-xl mx-auto mb-4">
               <i className="fas fa-exclamation-triangle"></i>
             </div>
-            <h3 className="text-sm font-black text-slate-800 mb-1.5">
+            <h3 className="text-sm font-extrabold text-zinc-900 mb-1.5">
               {tr3('تأكيد الحذف من السلة', 'Sepetten Çıkarma Onayı', 'Confirm Item Removal')}
             </h3>
-            <p className="text-xs text-slate-500 mb-6 leading-relaxed">
+            <p className="text-xs text-zinc-500 mb-6 leading-relaxed">
               {tr3(
                 'هل أنت متأكد من رغبتك في حذف هذا المنتج من سلة المشتريات؟ لا يمكن التراجع عن هذا الإجراء.',
                 'Bu ürünü sepetinizden kaldırmak istediğinize emin misiniz?',
                 'Are you sure you want to remove this item from your shopping cart?'
               )}
             </p>
-            <div className="flex gap-2">
-              <button
+            <ButtonGroup equalWidth className="grid-cols-2">
+              <Button
+                type="button"
+                size="md"
+                variant="destructive"
                 onClick={() => {
                   removeFromCart(confirmDeleteId);
                   setConfirmDeleteId(null);
                 }}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-black text-xs py-3 rounded-xl transition cursor-pointer"
               >
                 {tr3('نعم، حذف', 'Evet, Kaldır', 'Yes, Delete')}
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                size="md"
+                variant="secondary"
                 onClick={() => setConfirmDeleteId(null)}
-                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-3 rounded-xl transition cursor-pointer"
               >
                 {tr3('تراجع', 'Vazgeç', 'Cancel')}
-              </button>
-            </div>
+              </Button>
+            </ButtonGroup>
           </div>
         </div>
       )}

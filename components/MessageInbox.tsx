@@ -752,7 +752,7 @@ export const MessageInbox: React.FC<MessageInboxProps> = ({
 
       {/* ⚡ Sticky Bulk Operations Action Bar (Shows when items are selected) */}
       {selectedItemIds.size > 0 && (
-        <div className="bg-slate-900 text-white p-4 rounded-3xl shadow-xl border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fade-in sticky top-24 z-30">
+        <div className="bg-slate-900 text-white p-4 rounded-3xl shadow-xl border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fade-in sticky top-4 z-30">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center font-mono font-black text-xs">
               {selectedItemIds.size}

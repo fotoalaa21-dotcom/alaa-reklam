@@ -690,15 +690,6 @@ export interface SpinWheelConfig {
   prizes: SpinWheelPrize[];
 }
 
-export interface SpinWheelRecord {
-  id?: string;
-  userId: string;
-  timestamp: string;
-  prizeId: string;
-  couponCode: string;
-  triggerType?: 'afterLogin' | 'afterPurchase';
-}
-
 export interface SiteHeroShowcaseCard {
   id: string;
   imageUrl: string;
@@ -1187,54 +1178,4 @@ export interface SystemLog {
   timestamp: string;
   resolved?: boolean;
   metadata?: Record<string, any>;
-}
-
-export interface ApiVaultConfig {
-  lastUpdated?: string;
-  updatedBy?: string;
-  googleMaps: {
-    apiKey: string;
-    enabled: boolean;
-  };
-  vapiVoice: {
-    enabled: boolean;
-    publicKey: string;
-    assistantId: string;
-    language: 'ar' | 'tr';
-  };
-  firebase: {
-    projectId: string;
-    apiKey: string;
-    appId: string;
-    authDomain: string;
-    storageBucket: string;
-    messagingSenderId: string;
-    measurementId: string;
-    oAuthClientId?: string;
-  };
-  cloudinary: {
-    cloudName: string;
-    apiKey: string;
-    apiSecret?: string;
-    enabled: boolean;
-  };
-  analytics: {
-    fbPixelId: string;
-    gaMeasurementId: string;
-    enabled: boolean;
-  };
-  resend?: {
-    apiKey?: string;
-    fromEmail?: string;
-    enabled?: boolean;
-  };
-  saasMaster?: {
-    secretKey?: string;
-    webhookUrl?: string;
-    enabled?: boolean;
-  };
-  gemini?: {
-    apiKey?: string;
-    enabled?: boolean;
-  };
 }

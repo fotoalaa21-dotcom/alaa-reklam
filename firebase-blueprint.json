@@ -120,12 +120,32 @@
       "properties": {
         "id": { "type": "string", "description": "Unique request ID" },
         "restaurantId": { "type": "string", "description": "Target restaurant tenant ID" },
+        "tenantId": { "type": "string", "maxLength": 128, "description": "Optional per-subscriber tenant ID on multi-tenant subsites" },
+        "ownerUid": { "type": "string", "maxLength": 128, "description": "Optional Firebase Auth UID of subscriber" },
+        "subsiteId": { "type": "string", "maxLength": 128, "description": "Authoritative subsite registry ID" },
         "email": { "type": "string", "description": "Contact email" },
         "plan": { "type": "string", "enum": ["monthly", "yearly"], "description": "Subscription plan" },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Request review status" },
         "createdAt": { "type": "string", "description": "Creation timestamp" }
       },
       "required": ["id", "restaurantId", "email", "plan", "status", "createdAt"]
+    },
+    "SubsiteTenantSubscription": {
+      "title": "SubsiteTenantSubscription",
+      "description": "Per-tenant subscription state for a registered subsite (written strictly by server Admin SDK transactions)",
+      "type": "object",
+      "properties": {
+        "subsiteId": { "type": "string", "maxLength": 128, "description": "Registered subsite ID" },
+        "tenantId": { "type": "string", "maxLength": 128, "description": "Tenant ID inside the subsite" },
+        "restaurantId": { "type": "string", "maxLength": 128, "description": "Linked restaurant ID" },
+        "ownerUid": { "type": "string", "maxLength": 128, "description": "Optional Firebase Auth UID" },
+        "status": { "type": "string", "enum": ["approved", "pending", "rejected"], "description": "Tenant subscription status" },
+        "plan": { "type": "string", "enum": ["monthly", "yearly"], "description": "Approved or requested plan" },
+        "expiresAt": { "type": ["string", "null"], "maxLength": 64, "description": "ISO expiration timestamp" },
+        "requestId": { "type": "string", "maxLength": 128, "description": "Associated subscription_requests document ID" },
+        "updatedAt": { "type": "string", "maxLength": 64, "description": "ISO timestamp of last update" }
+      },
+      "required": ["subsiteId", "tenantId", "status", "requestId", "updatedAt"]
     },
     "ReviewReport": {
       "title": "ReviewReport",
@@ -229,6 +249,10 @@
     "/subscription_requests/{docId}": {
       "schema": "SubscriptionRequest",
       "description": "Requests for SaaS subscription renewals"
+    },
+    "/subsite_tenant_subscriptions/{subId}": {
+      "schema": "SubsiteTenantSubscription",
+      "description": "Per-tenant subscription records keyed by {subsiteId}_{tenantId} (server Admin SDK writes only)"
     }
   }
 }

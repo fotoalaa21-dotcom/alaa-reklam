@@ -2,8 +2,9 @@ import React, { useEffect } from 'react';
 import { Lang } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
-import { getProductDefaultImage } from '../utils/productImageHelper';
+import { getProductDefaultImage, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
 import { getProductName } from '../translations';
+import { Button } from './ui';
 
 interface FavoritesDrawerProps {
   isOpen: boolean;
@@ -40,7 +41,9 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
   }, [isOpen, onClose]);
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-    e.currentTarget.src = "https://placehold.co/600x400/f8fafc/18181b?text=Alaa+Reklam";
+    if (e.currentTarget.src !== NO_IMAGE_PLACEHOLDER_SVG) {
+      e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
+    }
     e.currentTarget.onerror = null;
   };
 
@@ -64,14 +67,15 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                 <span>{tr3('قائمة المفضلة', 'Favorilerim', 'My Favorites')}</span>
                 <span className="text-zinc-400 font-mono text-sm tabular-nums">({favoriteProducts.length})</span>
             </h2>
-            <button 
+            <Button
               type="button"
-              onClick={onClose} 
-              className="w-8 h-8 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+              size="icon-sm"
+              variant="ghost"
+              onClick={onClose}
               aria-label={tr3('إغلاق القائمة المفضلة', 'Favorileri Kapat', 'Close Favorites')}
             >
               <i className="fas fa-times text-sm"></i>
-            </button>
+            </Button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
@@ -82,9 +86,9 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                     </div>
                     <p className="font-bold text-zinc-900 text-base">{tr3('قائمة المفضلة فارغة', 'Favori Listeniz Boş', 'Your Favorites List is Empty')}</p>
                     <p className="text-xs text-zinc-500 leading-relaxed px-2">{tr3('احتفظ بكل ما يعجبك في مكان واحد؛ وتلقَّ إشعارات عن أيّ خصومات على مفضلاتك.', 'Beğendiğiniz tüm ürünleri tek bir yerde saklayın; favorilerinizdeki indirimlerden anında haberdar olun.', 'Save your favorite printing products in one place for quick ordering.')}</p>
-                    <button type="button" onClick={onClose} className="mt-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs px-6 py-3 rounded-xl shadow-xs transition-colors cursor-pointer">
+                    <Button type="button" size="md" variant="default" onClick={onClose} className="mt-2">
                         {tr3('متابعة التسوّق', 'Alışverişe Devam Et', 'Continue Shopping')}
-                    </button>
+                    </Button>
                 </div>
             ) : (
                 <div className="space-y-3">

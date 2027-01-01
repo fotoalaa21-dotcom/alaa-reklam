@@ -32,6 +32,7 @@ export function registerMediaRoutes(app: express.Express, ctx: ServerContext) {
     saveDiskCatalogSnapshot,
     getOrHydrateSharedCatalogProducts,
     CLOUDINARY_CATALOG_MAP_PATH,
+    trackServerFirestoreOp,
   } = ctx;
 
   // =========================================================================
@@ -1059,6 +1060,7 @@ export function registerMediaRoutes(app: express.Express, ctx: ServerContext) {
         try {
           const snap = await safeAdminDb(() => adminDb.collection("products").get());
           if (snap) {
+            trackServerFirestoreOp?.("media:webp-upgrade-products-all", "read", Math.max(1, snap.size));
             if (!snap.empty) {
               const toFix: Array<{ id: string; image: string; images: string[]; variants?: any[] }> = [];
               snap.docs.forEach((docSnap) => {
@@ -1106,6 +1108,7 @@ export function registerMediaRoutes(app: express.Express, ctx: ServerContext) {
                     batch.set(adminDb.collection("products").doc(item.id), payload, { merge: true });
                   }
                   await safeAdminDb(() => batch.commit());
+                  trackServerFirestoreOp?.("media:webp-upgrade-products-all", "write", toFix.slice(i, i + CHUNK).length);
                 }
                 upgradedWebpDocs = toFix.length;
               }

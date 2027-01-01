@@ -50,6 +50,8 @@ import { trackUserBehavior } from './recommendationEngine';
 import { CookieBanner } from './components/CookieBanner';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { MobileKeyboardBar } from './components/MobileKeyboardBar';
+import { RecentlyViewedSection } from './components/RecentlyViewedSection';
+import { recordRecentlyViewed } from './hooks/useRecentlyViewed';
 import { applyPageTranslation } from './src/utils/translations';
 import SEOHelmet from './components/SEOHelmet';
 
@@ -1215,19 +1217,31 @@ const initAnalyticsIfAllowed = () => {
     const win = window as any;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let idleId: number | null = null;
+    let triggered = false;
 
     const onIdle = () => {
+      if (triggered) return;
+      triggered = true;
       setIsIdleWidgetsReady(true);
       initAnalyticsIfAllowed();
     };
 
-    if (typeof win.requestIdleCallback === 'function') {
-      idleId = win.requestIdleCallback(onIdle, { timeout: 2200 });
+    const scheduleAfterLoad = () => {
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(onIdle, { timeout: 2200 });
+      } else {
+        timeoutId = setTimeout(onIdle, 1800);
+      }
+    };
+
+    if (document.readyState === 'complete') {
+      scheduleAfterLoad();
     } else {
-      timeoutId = setTimeout(onIdle, 1800);
+      window.addEventListener('load', scheduleAfterLoad, { once: true });
     }
 
     return () => {
+      window.removeEventListener('load', scheduleAfterLoad);
       if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
         win.cancelIdleCallback(idleId);
       }
@@ -1796,6 +1810,7 @@ const initAnalyticsIfAllowed = () => {
     setPrefilledHeight("");
     setActiveProduct(prod);
     if (prod) {
+      recordRecentlyViewed(prod.id);
       if (currentPage !== 'product-detail') {
         if (typeof window !== 'undefined') {
           savedPageScrollYRef.current[currentPage] =
@@ -2062,52 +2077,56 @@ const initAnalyticsIfAllowed = () => {
     if (catalogHygieneCompletedCountRef.current === PRODUCTS_DB.length) return;
 
     let cancelled = false;
-    catalogHygieneInFlightRef.current = true;
+    const deferTimer = window.setTimeout(() => {
+      if (cancelled || catalogHygieneInFlightRef.current) return;
+      catalogHygieneInFlightRef.current = true;
 
-    import('./utils/excelProductSync')
-      .then(({ buildCatalogHygienePatch }) => {
-        if (cancelled) return;
-        const { changedProducts, nextAllProducts, stats } = buildCatalogHygienePatch(PRODUCTS_DB);
-        catalogHygieneCompletedCountRef.current = nextAllProducts.length;
-        if (changedProducts.length === 0) return;
-
-        // Apply clean state in-memory immediately (do NOT dump full product catalog into localStorage)
-        PRODUCTS_DB.length = 0;
-        PRODUCTS_DB.push(...nextAllProducts);
-        try {
-          localStorage.removeItem('alaa_cached_products');
-          localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
-        } catch (_) {}
-        setProductsSyncVersion(v => v + 1);
-        window.dispatchEvent(new CustomEvent('alaa-products-synced', { detail: { count: nextAllProducts.length, timestamp: Date.now() } }));
-
-        return saveProductsBatchToFirestore(changedProducts).then(() => {
+      import('./utils/excelProductSync')
+        .then(({ buildCatalogHygienePatch }) => {
           if (cancelled) return;
-          const parts: string[] = [];
-          if (stats.doorHangersMoved > 0) parts.push(`نقل ${stats.doorHangersMoved} كروت أبواب`);
-          if (stats.postersMoved > 0) parts.push(`نقل ${stats.postersMoved} بوسترات`);
-          if (stats.fakeImagesCleared > 0) parts.push(`تنظيف ${stats.fakeImagesCleared} صورة وهمية`);
-          if (stats.parentPricesAligned > 0) parts.push(`توحيد ${stats.parentPricesAligned} أسعار أب`);
-          if (stats.multiCatLinked > 0) parts.push(`ربط ${stats.multiCatLinked} منتج متعدد الأقسام`);
-          if (stats.dirtyBadgesCleaned > 0) parts.push(`تنظيف ${stats.dirtyBadgesCleaned} شارة`);
-          if (parts.length > 0) {
-            showToast(
-              lang === 'ar'
-                ? `✅ تم تطبيق تنظيف وترتيب الكتالوج بالكامل: ${parts.join(' • ')}`
-                : `✅ Katalog düzenleme tamamlandı (${changedProducts.length} ürün)`
-            );
-          }
+          const { changedProducts, nextAllProducts, stats } = buildCatalogHygienePatch(PRODUCTS_DB);
+          catalogHygieneCompletedCountRef.current = nextAllProducts.length;
+          if (changedProducts.length === 0) return;
+
+          // Apply clean state in-memory immediately (do NOT dump full product catalog into localStorage)
+          PRODUCTS_DB.length = 0;
+          PRODUCTS_DB.push(...nextAllProducts);
+          try {
+            localStorage.removeItem('alaa_cached_products');
+            localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
+          } catch (_) {}
+          setProductsSyncVersion(v => v + 1);
+          window.dispatchEvent(new CustomEvent('alaa-products-synced', { detail: { count: nextAllProducts.length, timestamp: Date.now() } }));
+
+          return saveProductsBatchToFirestore(changedProducts).then(() => {
+            if (cancelled) return;
+            const parts: string[] = [];
+            if (stats.doorHangersMoved > 0) parts.push(`نقل ${stats.doorHangersMoved} كروت أبواب`);
+            if (stats.postersMoved > 0) parts.push(`نقل ${stats.postersMoved} بوسترات`);
+            if (stats.fakeImagesCleared > 0) parts.push(`تنظيف ${stats.fakeImagesCleared} صورة وهمية`);
+            if (stats.parentPricesAligned > 0) parts.push(`توحيد ${stats.parentPricesAligned} أسعار أب`);
+            if (stats.multiCatLinked > 0) parts.push(`ربط ${stats.multiCatLinked} منتج متعدد الأقسام`);
+            if (stats.dirtyBadgesCleaned > 0) parts.push(`تنظيف ${stats.dirtyBadgesCleaned} شارة`);
+            if (parts.length > 0) {
+              showToast(
+                lang === 'ar'
+                  ? `✅ تم تطبيق تنظيف وترتيب الكتالوج بالكامل: ${parts.join(' • ')}`
+                  : `✅ Katalog düzenleme tamamlandı (${changedProducts.length} ürün)`
+              );
+            }
+          });
+        })
+        .catch((err) => {
+          console.warn('Catalog hygiene auto-sync deferred:', err);
+        })
+        .finally(() => {
+          catalogHygieneInFlightRef.current = false;
         });
-      })
-      .catch((err) => {
-        console.warn('Catalog hygiene auto-sync deferred:', err);
-      })
-      .finally(() => {
-        catalogHygieneInFlightRef.current = false;
-      });
+    }, 3000);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(deferTimer);
     };
   }, [currentUser?.isAdmin, productsSyncVersion, lang]);
 
@@ -2754,6 +2773,13 @@ const initAnalyticsIfAllowed = () => {
     };
   }, []);
 
+  // Record recently viewed product in localStorage (covers direct shared links too — zero Firestore reads)
+  useEffect(() => {
+    if (currentPage === 'product-detail' && activeProduct?.id) {
+      recordRecentlyViewed(activeProduct.id);
+    }
+  }, [currentPage, activeProduct?.id]);
+
   const seoMeta = useMemo(() => {
     let title: string;
     if (currentPage === 'product-detail' && activeProduct) {
@@ -2962,7 +2988,6 @@ const initAnalyticsIfAllowed = () => {
       
       <div 
         className={`flex-grow ${['invoice', 'admin', 'home'].includes(currentPage) ? 'pb-0' : 'pb-24 md:pb-0'} bg-slate-100 flex flex-col transition-colors duration-300`}
-        style={{ paddingTop: ['invoice', 'admin'].includes(currentPage) ? '0px' : 'var(--header-height, 52px)' }}
       >
         <GlobalErrorBoundary key={currentPage} lang={lang}>
           <React.Suspense fallback={<PageLoader />}>
@@ -3001,6 +3026,14 @@ const initAnalyticsIfAllowed = () => {
                 setTargetCategory(catId);
                 handlePageChange('shop');
               }}
+            />
+
+            {/* Returning Shopper Recently Viewed Strip (hidden until >= 2 viewed, zero Firestore reads) */}
+            <RecentlyViewedSection
+              products={PRODUCTS_DB}
+              lang={lang}
+              minItems={2}
+              onSelectProduct={handleOpenProductDetail}
             />
 
             {/* CMS Dynamic Promotional Banners */}
@@ -3357,6 +3390,13 @@ const initAnalyticsIfAllowed = () => {
               removeFromCart={removeFromCart}
               updateCartQuantity={updateCartQuantity}
             />
+            <RecentlyViewedSection
+              products={PRODUCTS_DB}
+              lang={lang}
+              excludeProductId={activeProduct.id}
+              minItems={1}
+              onSelectProduct={handleOpenProductDetail}
+            />
           </React.Suspense>
         )}
         {currentPage === 'product-detail' && !activeProduct && pendingUrlProductParam && (
@@ -3443,7 +3483,7 @@ const initAnalyticsIfAllowed = () => {
 
       {/* Global Smart Camera Measuring Tool Overlay */}
       {isCameraMeasurerOpen && (
-        <div className="fixed inset-0 bg-slate-900/85 backdrop-blur-md z-[100] flex items-center justify-center p-3 animate-fade-in">
+        <div className="fixed inset-0 bg-slate-900/85 backdrop-blur-md z-[99999] flex items-center justify-center p-3 animate-fade-in">
           <React.Suspense fallback={<PageLoader />}>
             <CameraMeasurer 
               lang={lang} 
@@ -3763,7 +3803,10 @@ const initAnalyticsIfAllowed = () => {
 
       {/* Real-time Customer Status Change Floating Toast Banner */}
       {customerStatusNotification && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[999999] max-w-md w-[92%] bg-slate-950/95 backdrop-blur-md text-white border border-amber-500/50 rounded-2xl p-4 shadow-2xl flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-[999999] max-w-md w-[92%] bg-slate-950/95 backdrop-blur-md text-white border border-amber-500/50 rounded-2xl p-4 shadow-2xl flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-4 duration-300"
+          style={{ top: '16px' }}
+        >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center text-lg font-black shrink-0">
               🔔

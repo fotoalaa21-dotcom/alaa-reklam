@@ -3,6 +3,7 @@ import { Lang, User, SiteConfig } from '../types';
 import { CONTACT_INFO, CATEGORIES } from '../constants';
 import SEOHelmet from './SEOHelmet';
 import { authFetch } from '../utils/authFetch';
+import { Button, ButtonGroup, Select } from './ui';
 
 interface LandingPageProps {
   lang: Lang;
@@ -161,7 +162,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Real Calendar-Anchored Offer Bar (automatically hides once real end date passes) */}
       {!timeLeft.expired && (
-        <div className="bg-gradient-to-r from-orange-600 via-amber-500 to-orange-600 text-slate-950 font-black text-xs md:text-sm py-2.5 px-4 text-center shadow-lg sticky top-0 z-[100] flex flex-wrap items-center justify-center gap-3">
+        <div
+          className="bg-gradient-to-r from-orange-600 via-amber-500 to-orange-600 text-slate-950 font-black text-xs md:text-sm py-2.5 px-4 text-center shadow-lg sticky z-[80] flex flex-wrap items-center justify-center gap-3"
+          style={{ top: '0px' }}
+        >
           <span className="flex items-center gap-1.5">
             <i className="fas fa-tag text-sm"></i>
             <span>
@@ -297,8 +301,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Right Column: Lead Generation Form (Instant Quote Capture) */}
           <div className="lg:col-span-5">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl space-y-5 relative">
-              <div className="absolute -top-3 right-6 bg-gradient-to-r from-orange-500 to-amber-500 text-slate-950 text-[10px] font-black uppercase px-3 py-1 rounded-full shadow-md">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 md:p-8 shadow-2xl space-y-5 relative">
+              <div className="absolute -top-3 end-6 bg-gradient-to-r from-orange-500 to-amber-500 text-slate-950 text-[10px] font-black uppercase px-3 py-1 rounded-full shadow-md">
                 {isAr ? '⚡ طلب عرض سعر سريع خلال 10 دقائق' : '⚡ 10 Dakikada Hızlı Fiyat Teklifi Alın'}
               </div>
 
@@ -359,7 +363,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       value={leadName}
                       onChange={(e) => setLeadName(e.target.value)}
                       placeholder={isAr ? 'مثال: شركة النور للحلول البرمجية' : 'Örn: Ahmet Yılmaz'}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 transition"
+                      className="w-full h-11 bg-slate-950 border border-slate-800 rounded-xl px-4 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition"
                     />
                   </div>
 
@@ -374,7 +378,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       value={leadPhone}
                       onChange={(e) => setLeadPhone(e.target.value)}
                       placeholder={isAr ? 'مثال: 05551234567' : 'Örn: 05551234567'}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 transition"
+                      className="w-full h-11 bg-slate-950 border border-slate-800 rounded-xl px-4 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition"
                     />
                   </div>
 
@@ -383,10 +387,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <label className="block text-xs font-extrabold text-slate-300 mb-1.5">
                       {isAr ? 'الخدمة أو المطبوعات المطلوبة' : 'İhtiyaç Duyulan Hizmet'}
                     </label>
-                    <select
+                    <Select
                       value={selectedService}
                       onChange={(e) => setSelectedService(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-orange-500 transition cursor-pointer"
+                      className="bg-slate-950 border-slate-800 text-white focus:border-orange-500 text-xs"
                     >
                       <option value="طباعة كروت وأوراق رسمية">{isAr ? 'كروت فيزيت وأوراق رسمية (Kartvizit & Kurumsal Evrak)' : 'Kartvizit ve Kurumsal Evraklar'}</option>
                       <option value="لوحات وأرمات إعلانية مضاءة">{isAr ? 'لوحات وأرمات إعلانية Lightbox (Tabela & Işıklı Tabela)' : 'Tabela ve Işıklı Reklamlar'}</option>
@@ -394,7 +398,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <option value="بروشورات وكتالوجات">{isAr ? 'بروشورات وكتالوجات منتجات (Broşür & Katalog)' : 'Broşür ve Katalog Baskısı'}</option>
                       <option value="هدايا ومطبوعات ترويجية">{isAr ? 'هدايا ومطبوعات ترويجية (Promosyon Ürünleri)' : 'Promosyon ve Hediyelikler'}</option>
                       <option value="خدمات طباعة أخرى">{isAr ? 'خدمات طباعة مخصصة أخرى' : 'Diğer Özel Baskı İşleri'}</option>
-                    </select>
+                    </Select>
                   </div>
 
                   {/* Notes & Specs */}
@@ -407,7 +411,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       value={leadNotes}
                       onChange={(e) => setLeadNotes(e.target.value)}
                       placeholder={isAr ? 'اكتب القياسات أو الكمية المطلوبة مثل: 1000 كروت فيزيت...' : 'Detayları ve istediğiniz miktarı yazabilirsiniz...'}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 transition resize-none"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition resize-none"
                     ></textarea>
                   </div>
 
@@ -453,22 +457,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   )}
 
                   {/* High Converting CTA Button */}
-                  <button
+                  <Button
                     type="submit"
+                    variant="default"
+                    size="lg"
                     disabled={isSubmitting}
-                    className="w-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 active:scale-98 text-slate-950 font-black text-sm py-3.5 px-6 rounded-xl shadow-xl shadow-orange-500/20 transition cursor-pointer flex items-center justify-center gap-2"
+                    className="w-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-slate-950 font-black shadow-xl shadow-orange-500/20"
                   >
                     {isSubmitting ? (
                       <>
-                        <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin"></div>
+                        <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin shrink-0"></div>
                         <span>{isAr ? 'جاري إرسال الطلب...' : 'Gönderiliyor...'}</span>
                       </>
                     ) : (
-                      <>
-                        <span>{isAr ? 'احصل على الخصم وعرض السعر الآن 🚀' : 'İndirimli Fiyat Teklifini Al 🚀'}</span>
-                      </>
+                      <span>{isAr ? 'احصل على الخصم وعرض السعر الآن 🚀' : 'İndirimli Fiyat Teklifini Al 🚀'}</span>
                     )}
-                  </button>
+                  </Button>
 
                   <p className="text-[10px] text-slate-500 text-center">
                     {isAr ? '🔒 بياناتك محمية 100% وفق سياسة الخصوصية التركية (KVKK).' : '🔒 Verileriniz KVKK kapsamında %100 güvendedir.'}
@@ -501,10 +505,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div 
               key={cat.id} 
               onClick={() => setPage('shop')}
-              className="bg-slate-900 border border-slate-800 rounded-3xl p-5 hover:border-orange-500/50 transition-all cursor-pointer group space-y-3 flex flex-col justify-between"
+              className="bg-slate-900 border border-slate-800 rounded-2xl p-5 hover:border-orange-500/50 transition-all cursor-pointer group space-y-3 flex flex-col justify-between"
             >
               <div className="space-y-3">
-                <div className="w-12 h-12 bg-orange-500/10 border border-orange-500/20 text-orange-400 rounded-2xl flex items-center justify-center text-xl group-hover:bg-orange-500 group-hover:text-slate-950 transition-all">
+                <div className="w-12 h-12 bg-orange-500/10 border border-orange-500/20 text-orange-400 rounded-xl flex items-center justify-center text-xl group-hover:bg-orange-500 group-hover:text-slate-950 transition-all">
                   <i className={cat.icon || 'fas fa-print'}></i>
                 </div>
                 <h3 className="text-base font-black text-white group-hover:text-orange-400 transition">
@@ -519,8 +523,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs font-bold text-orange-400">
                 <span>{isAr ? 'استعراض المنتجات' : 'Ürünleri İncele'}</span>
-                <i className="fas fa-arrow-left group-hover:-translate-x-1 transition-transform dir-rtl:inline-block hidden"></i>
-                <i className="fas fa-arrow-right group-hover:translate-x-1 transition-transform dir-ltr:inline-block hidden"></i>
+                <i className={`fas ${isAr ? 'fa-arrow-left group-hover:-translate-x-1' : 'fa-arrow-right group-hover:translate-x-1'} text-xs shrink-0 transition-transform`}></i>
               </div>
             </div>
           ))}
@@ -538,22 +541,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               ? 'تحدث فوراً مع مهندس المطبوعات عبر المنصة للحصول على استشارة فنية مجانية وحساب التكلفة المباشرة.' 
               : 'Sistemimiz üzerinden temsilcimizle direkt görüşüp anında fiyat teklifi ve teknik destek alabilirsiniz.'}
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
-            <button
-              onClick={() => setPage('contact')}
-              className="bg-emerald-950 hover:bg-emerald-900 text-emerald-400 font-black text-sm px-6 py-3.5 rounded-2xl shadow-xl transition flex items-center gap-2 cursor-pointer"
-            >
-              <i className="fas fa-headset text-lg"></i>
-              <span>{isAr ? 'الدعم الفني وعرض السعر المباشر' : 'Canlı Destek & Fiyat Al'}</span>
-            </button>
-            <button
+          <ButtonGroup className="justify-center pt-2">
+            <Button
               type="button"
-              onClick={() => setPage('shop')}
-              className="bg-slate-950 hover:bg-slate-900 text-white font-black text-sm px-6 py-3.5 rounded-2xl shadow-xl transition cursor-pointer"
+              variant="dark"
+              size="lg"
+              onClick={() => setPage('contact')}
+              className="bg-emerald-950 hover:bg-emerald-900 text-emerald-400 shadow-xl"
             >
-              {isAr ? 'تصفح المتجر الكامل 🛒' : 'Tüm Mağazayı Gez 🛒'}
-            </button>
-          </div>
+              <i className="fas fa-headset text-sm shrink-0"></i>
+              <span>{isAr ? 'الدعم الفني وعرض السعر المباشر' : 'Canlı Destek & Fiyat Al'}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="dark"
+              size="lg"
+              onClick={() => setPage('shop')}
+              className="bg-slate-950 hover:bg-slate-900 text-white shadow-xl"
+            >
+              <i className="fas fa-shopping-bag text-sm shrink-0"></i>
+              <span>{isAr ? 'تصفح المتجر الكامل' : 'Tüm Mağazayı Gez'}</span>
+            </Button>
+          </ButtonGroup>
         </div>
       </section>
 

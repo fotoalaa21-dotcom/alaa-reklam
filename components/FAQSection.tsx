@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Lang, SiteConfig, SiteFAQItem } from '../types';
 import { getSiteConfigFromFirestore, DEFAULT_PRODUCT_FAQS } from '../firebaseService';
 import SEOHelmet from './SEOHelmet';
+import { Button } from './ui';
 
 interface FAQSectionProps {
   lang: Lang;
@@ -141,10 +142,12 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
 
           {onViewAllClick && (
             <div className="mt-7 flex justify-center">
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="md"
                 onClick={onViewAllClick}
-                className="inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-zinc-900 hover:text-white bg-white hover:bg-zinc-900 border border-zinc-300 hover:border-zinc-900 px-5 py-2.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                className="hover:bg-zinc-900 hover:text-white hover:border-zinc-900"
               >
                 <span>
                   {pick(
@@ -153,8 +156,8 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
                     `View All FAQs (${activeList.length})`
                   )}
                 </span>
-                <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[11px]`}></i>
-              </button>
+                <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs shrink-0`}></i>
+              </Button>
             </div>
           )}
 
@@ -167,13 +170,15 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
                   'Need help with custom sizing, materials, or wholesale quantities?'
                 )}
               </p>
-              <button
+              <Button
                 type="button"
+                variant="dark"
+                size="md"
                 onClick={onContactClick}
-                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-white bg-zinc-900 hover:bg-orange-600 px-5 py-2.5 rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                className="hover:bg-orange-600"
               >
                 <span>{pick('تواصل مع فريق المطبعة', 'Matbaa Ekibine Ulaşın', 'Contact Print Team')}</span>
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -288,13 +293,14 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
               <p className="text-zinc-500 text-sm font-medium">
                 {pick('لم نجد أي نتائج تطابق بحثك', 'Aramanızla eşleşen bir soru bulunamadı', 'No matching questions found')}
               </p>
-              <button
+              <Button
                 type="button"
+                variant="soft"
+                size="sm"
                 onClick={() => setSearchQuery('')}
-                className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
               >
                 {pick('عرض جميع الأسئلة', 'Tüm soruları göster', 'Show all questions')}
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -309,14 +315,16 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
                 "Didn't find your answer? Reach out directly to our print workshop team."
               )}
             </p>
-            <button
+            <Button
               type="button"
+              variant="dark"
+              size="md"
               onClick={onContactClick}
-              className="text-xs sm:text-sm font-semibold text-white bg-zinc-950 hover:bg-orange-600 px-4 py-2.5 rounded-xl transition flex items-center gap-2 cursor-pointer"
+              className="hover:bg-orange-600 shrink-0"
             >
               <span>{pick('التواصل مع فريق المطبعة', 'Matbaa Ekibiyle Görüş', 'Contact Print Team')}</span>
-              <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[10px]`}></i>
-            </button>
+              <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs shrink-0`}></i>
+            </Button>
           </div>
         )}
       </div>

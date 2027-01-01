@@ -4,6 +4,7 @@ import { listenToPortfolio, DEFAULT_PORTFOLIO_ITEMS } from '../firebaseService';
 import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
 import { getPortfolioImageTransformStyle } from '../utils/portfolioImageTransform';
+import { Button } from './ui';
 
 interface HomePortfolioShowcaseProps {
   lang: Lang;
@@ -308,14 +309,16 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
 
         {/* Centered View All Projects Button */}
         <div className="mt-7 flex justify-center">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="md"
             onClick={() => setPage('portfolio')}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-900 text-zinc-900 hover:text-white border border-zinc-300 hover:border-zinc-900 text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap shadow-2xs"
+            className="hover:bg-zinc-900 hover:text-white hover:border-zinc-900"
           >
             <span>{lang === 'ar' ? 'عرض كل الأعمال' : lang === 'en' ? 'View All Projects' : 'Tüm Projeleri İncele'}</span>
-            <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
-          </button>
+            <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs shrink-0`}></i>
+          </Button>
         </div>
       </div>
 
@@ -329,14 +332,16 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
             className="bg-white border border-zinc-200 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl relative my-auto max-h-[90vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="icon-sm"
               onClick={() => setSelectedItem(null)}
               aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
-              className="absolute top-3.5 ltr:right-3.5 rtl:left-3.5 z-20 w-9 h-9 rounded-lg bg-white/95 border border-zinc-200 text-zinc-700 hover:text-zinc-950 flex items-center justify-center text-base shadow-sm cursor-pointer transition-colors"
+              className="absolute top-3.5 end-3.5 z-20 bg-white/95 shadow-sm"
             >
               <i className="fas fa-times text-sm"></i>
-            </button>
+            </Button>
 
             <div className="relative aspect-[16/10] bg-zinc-100">
               <img
@@ -388,13 +393,14 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
               )}
 
               <div className="pt-4 flex items-center justify-end border-t border-zinc-100">
-                <button
+                <Button
                   type="button"
+                  variant="dark"
+                  size="sm"
                   onClick={() => setSelectedItem(null)}
-                  className="px-5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition-colors cursor-pointer"
                 >
                   {lang === 'ar' ? 'إغلاق' : lang === 'en' ? 'Close' : 'Kapat'}
-                </button>
+                </Button>
               </div>
             </div>
           </div>

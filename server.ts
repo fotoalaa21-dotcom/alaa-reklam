@@ -49,6 +49,10 @@ import {
   validateWebVitalPayload
 } from "./utils/observability";
 import {
+  trackServerFirestoreOp,
+  getServerFirestoreMeterSnapshot,
+} from "./utils/serverFirestoreMeter";
+import {
   answerTelegramCallbackQuery,
   dispatchTelegramMessage,
   dispatchTelegramPhoto,
@@ -403,6 +407,9 @@ function verifyOrderTrackingToken(expectedToken: unknown, providedToken: unknown
 // 🛡️ Safe Firestore executor (Suppresses noisy PERMISSION_DENIED warnings & activates a 10m circuit breaker on RESOURCE_EXHAUSTED quota caps)
 let serverFirestoreQuotaCooldownUntil = 0;
 let serverFirestoreQuotaLoggedOnce = false;
+const MAIN_SITE_QUOTA_ALERT_DEDUP_MS = 6 * 60 * 60 * 1000;
+let mainSiteQuotaAlertLastSentMs = 0;
+let onMainSiteQuotaAlert: ((errCode: string) => void) | null = null;
 
 function isServerFirestoreQuotaError(err: any): boolean {
   if (!err) return false;
@@ -419,12 +426,21 @@ function isServerFirestoreQuotaError(err: any): boolean {
 }
 
 function activateServerFirestoreQuotaCooldown(err: any): void {
-  serverFirestoreQuotaCooldownUntil = Date.now() + 30 * 60 * 1000;
+  const nowMs = Date.now();
+  serverFirestoreQuotaCooldownUntil = nowMs + 30 * 60 * 1000;
+  const errCode = err?.code !== undefined ? String(err.code) : 'RESOURCE_EXHAUSTED';
   if (!serverFirestoreQuotaLoggedOnce) {
     serverFirestoreQuotaLoggedOnce = true;
-    const errCode = err?.code !== undefined ? String(err.code) : 'RESOURCE_EXHAUSTED';
     console.info("ℹ️ [Firestore Quota] Daily free read/write quota reached; pausing server Firestore reads for 30m and serving fallback/cached data.");
     logStructured('info', 'FIREBASE_QUOTA_COOLDOWN_ACTIVE', { code: errCode, cooldownMinutes: 30 });
+  }
+  if (onMainSiteQuotaAlert && nowMs - mainSiteQuotaAlertLastSentMs >= MAIN_SITE_QUOTA_ALERT_DEDUP_MS) {
+    mainSiteQuotaAlertLastSentMs = nowMs;
+    try {
+      onMainSiteQuotaAlert(errCode);
+    } catch {
+      // Never block or crash request handling on alert failure
+    }
   }
 }
 
@@ -520,7 +536,7 @@ setInterval(() => {
       idempotencyStore.delete(k);
     }
   }
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 
 // 🛡️ AUDIT & SECURITY INCIDENT LOGGER
 async function recordSecurityIncident(
@@ -529,7 +545,7 @@ async function recordSecurityIncident(
   req: express.Request
 ) {
   try {
-    const clientIp = req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown';
+    const clientIp = normalizeClientIp(req.ip || req.socket?.remoteAddress) || 'unknown';
     const incidentData = {
       incidentType,
       ip: clientIp,
@@ -949,7 +965,7 @@ async function startServer() {
         }
       }
     }
-  }, 5 * 60 * 1000);
+  }, 5 * 60 * 1000).unref();
 
   const createRateLimiter = (options: {
     bucketName: string;
@@ -963,7 +979,7 @@ async function startServer() {
     const store = rateLimitStores.get(options.bucketName)!;
 
     return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      const clientIp = req.ip || (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || "unknown_ip";
+      const clientIp = normalizeClientIp(req.ip || req.socket?.remoteAddress) || "unknown_ip";
       const verifiedUid = (req as any).user?.uid ? `_${(req as any).user.uid}` : "";
       const key = `${clientIp}${verifiedUid}`;
       const now = Date.now();
@@ -1177,8 +1193,22 @@ async function startServer() {
     next();
   });
 
-  // Apply Global API rate limiter to all /api/* routes
-  app.use("/api", globalApiRateLimiter);
+  // Default safe Cache-Control on /api/* to prevent proxy/CDN caching of user/admin/order/SSO responses
+  // (Explicit public-cache routes like /api/storefront/public-cache override this header intentionally.)
+  app.use("/api", (_req, res, next) => {
+    if (!res.getHeader("Cache-Control")) {
+      res.setHeader("Cache-Control", "private, no-store");
+    }
+    next();
+  });
+
+  // Apply Global API rate limiter to all /api/* routes EXCEPT payment webhooks (which have their own dedicated limiter)
+  app.use("/api", (req, res, next) => {
+    if (req.path.startsWith("/webhooks/payment/")) {
+      return next();
+    }
+    return globalApiRateLimiter(req, res, next);
+  });
 
   // 🛡️ Body Parser Middleware: 100kb by default (250kb for settings/order/AI routes),
   // and 25mb ONLY for /api/cloudinary/upload and /api/subsites/sync-catalog AFTER verifying authentication token/key.
@@ -1237,7 +1267,15 @@ async function startServer() {
 
       if (req.path === '/api/subsites/sync-catalog') {
         const { subsite, error } = await ctx.verifySubsiteKey(req);
-        let authorized = !error && !!subsite;
+        let authorized = false;
+        let forbiddenCatalogSync = false;
+        if (!error && subsite) {
+          if (subsite.id === 'admin_session' || subsite.allowCatalogSync === true) {
+            authorized = true;
+          } else {
+            forbiddenCatalogSync = true;
+          }
+        }
         if (!authorized) {
           const authHeader = req.headers.authorization || '';
           const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -1247,15 +1285,24 @@ async function startServer() {
               const role = await resolveUserRoleWithDbFallback(decoded);
               if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
                 authorized = true;
+                forbiddenCatalogSync = false;
                 (req as any).user = decoded;
               }
             } catch {}
           }
         }
+        if (!authorized && forbiddenCatalogSync) {
+          return res.status(403).json({
+            success: false,
+            error: "Forbidden: Catalog sync is not enabled for this subsite key"
+          });
+        }
         if (!authorized) {
           return res.status(401).json({
             success: false,
-            error: "Unauthorized: Valid Sync API Key or Admin Bearer token required before uploading catalog payload"
+            error: error === 'disabled'
+              ? "Unauthorized: Subsite is disabled"
+              : "Unauthorized: Valid Sync API Key or Admin Bearer token required before uploading catalog payload"
           });
         }
         return express.json({
@@ -1622,6 +1669,8 @@ async function startServer() {
     setFirestoreQuotaCooldownUntil: (untilMs: number) => { serverFirestoreQuotaCooldownUntil = untilMs; },
     isServerFirestoreQuotaError,
     activateServerFirestoreQuotaCooldown,
+    trackServerFirestoreOp,
+    getServerFirestoreMeterSnapshot,
     safeAdminDb,
     saveDocReliable,
     getDocReliable,
@@ -1687,19 +1736,84 @@ async function startServer() {
     }),
     runStartupCatalogCloudinaryReconciliation: async () => {},
     getCachedSeoCatalog: async () => ({ products: [], gscToken: '' }),
+    invalidateSeoCatalogCache: () => {},
+    invalidateCatalogRelatedCaches: (opts) => {
+      ctx.invalidateServerSupplierCostsCache();
+      ctx.invalidateSeoCatalogCache?.();
+      sheetsExportCache.delete('products');
+      sheetsExportCache.delete('summary');
+      if (opts?.clearAll) {
+        serverCatalogCache = { products: [], updatedAt: 0, source: 'invalidated' };
+      } else if (opts?.resetTtlOnly && serverCatalogCache.updatedAt > 0) {
+        serverCatalogCache = { ...serverCatalogCache, updatedAt: 0 };
+      }
+    },
+    invalidateCachesAfterPurge: (opts) => {
+      if (opts?.deleteProducts) {
+        serverCatalogCache = { products: [], updatedAt: 0, source: 'purged' };
+        try {
+          if (fs.existsSync(SERVER_CATALOG_SNAPSHOT_PATH)) fs.unlinkSync(SERVER_CATALOG_SNAPSHOT_PATH);
+        } catch (_) {}
+        ctx.invalidateServerSupplierCostsCache();
+        ctx.invalidateSeoCatalogCache?.();
+        sheetsExportCache.delete('products');
+      }
+      if (opts?.deletePromotions) delete serverStorefrontMetaCache.data.promotions;
+      if (opts?.deleteReviews) delete serverStorefrontMetaCache.data.storeReviews;
+      if (opts?.deleteBundles) delete serverStorefrontMetaCache.data.curatedBundles;
+      if (opts?.deletePortfolio) delete serverStorefrontMetaCache.data.portfolio;
+      if (
+        opts?.deletePromotions ||
+        opts?.deleteReviews ||
+        opts?.deleteBundles ||
+        opts?.deletePortfolio
+      ) {
+        serverStorefrontMetaCache.updatedAt = Date.now();
+        serverStorefrontMetaCache.source = 'purge';
+        saveDiskStorefrontMetaSnapshot();
+      }
+      if (opts?.deleteDummyCustomers) {
+        userRoleFallbackCache.clear();
+        sheetsExportCache.delete('customers');
+      }
+      sheetsExportCache.delete('orders');
+      sheetsExportCache.delete('purchases');
+      sheetsExportCache.delete('summary');
+    },
   };
 
-  // Health check endpoint (returns 200 when healthy, 503 when Firestore is unavailable; zero secrets/paths/raw errors)
-  app.get("/api/health", async (_req, res) => {
+  // Lightweight Liveness probe (zero Firestore reads; prevents Cloud Run restarts during transient DB hiccups)
+  app.get("/healthz", (_req, res) => {
+    return res.status(200).json({
+      status: "ok",
+      uptimeSec: Math.round(process.uptime()),
+      release: RELEASE_VERSION,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Shared Firestore readiness probe (returns 200 when healthy, 503 when Firestore is unavailable; zero secrets/paths/raw errors)
+  let lastHealthyCheckAt = 0;
+  const handleReadinessCheck = async (_req: express.Request, res: express.Response) => {
     let firestore: "ok" | "denied" = "denied";
-    try {
-      await Promise.race([
-        adminDb.collection("site_config").limit(1).get(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("health_timeout")), 2500)),
-      ]);
+    if (Date.now() - lastHealthyCheckAt < 15_000) {
       firestore = "ok";
-    } catch {
-      firestore = "denied";
+    } else {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          adminDb.collection("site_config").limit(1).get(),
+          new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error("health_timeout")), 8000);
+          }),
+        ]);
+        firestore = "ok";
+        lastHealthyCheckAt = Date.now();
+      } catch {
+        firestore = "denied";
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
     }
     const isHealthy = firestore === "ok";
     return res.status(isHealthy ? 200 : 503).json({
@@ -1709,7 +1823,10 @@ async function startServer() {
       release: RELEASE_VERSION,
       timestamp: new Date().toISOString(),
     });
-  });
+  };
+
+  app.get("/readyz", handleReadinessCheck);
+  app.get("/api/health", handleReadinessCheck);
 
   // Public rate-limited Core Web Vitals ingestion endpoint (strictly schema-validated, bounded memory)
   app.post("/api/observability/vitals", vitalsRateLimiter, (req, res) => {
@@ -1725,11 +1842,24 @@ async function startServer() {
     return res.status(204).end();
   });
 
-  // Server-side Telegram alert helper (reads private credentials strictly from server env/vault)
+  // Server-side Telegram alert helper (reads vault first and strictly falls back to env vars even if vault read throws)
+  async function resolveTelegramCredential(name: 'TELEGRAM_BOT_TOKEN' | 'TELEGRAM_CHAT_ID'): Promise<string> {
+    try {
+      const fromVault = await getSecret(name);
+      if (typeof fromVault === 'string' && fromVault.trim()) {
+        return fromVault.trim();
+      }
+    } catch {
+      // Fall back to process.env when vault/Firestore is unavailable or quota is exhausted
+    }
+    const fromEnv = process.env[name];
+    return typeof fromEnv === 'string' ? fromEnv.trim() : '';
+  }
+
   async function sendAdminTelegramAlert(htmlMessage: string, tag: string = 'general') {
     try {
-      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN;
-      const chatId = (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID;
+      const botToken = await resolveTelegramCredential('TELEGRAM_BOT_TOKEN');
+      const chatId = await resolveTelegramCredential('TELEGRAM_CHAT_ID');
       const result = await dispatchTelegramMessage({ botToken, chatId, htmlMessage });
       if (!result.sent && result.reason !== 'not_configured' && tag !== 'admin-test') {
         logStructured('info', 'TELEGRAM_ALERT_SKIPPED', { tag, reason: result.reason });
@@ -1739,6 +1869,20 @@ async function startServer() {
       return { sent: false, reason: 'unexpected_error' };
     }
   }
+
+  // Wire main-site Firestore quota exhaustion alert (dispatched purely via env/cache fallback, zero Firestore calls, zero PII)
+  onMainSiteQuotaAlert = (errCode: string) => {
+    const safeCode = escapeHtmlUtil(String(errCode || 'RESOURCE_EXHAUSTED').slice(0, 64));
+    const nowText = escapeHtmlUtil(new Date().toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Europe/Istanbul' }));
+    const html = [
+      `⚠️ <b>تنبيه حصة قاعدة البيانات — الموقع الأساسي</b>`,
+      `الحدث: <code>quota_exceeded</code>`,
+      `الرمز: <code>${safeCode}</code>`,
+      `الإجراء: تم إيقاف القراءة مؤقتاً لمدة 30 دقيقة والعمل على الذاكرة المؤقتة.`,
+      `🕒 ${nowText}`,
+    ].join('\n');
+    void sendAdminTelegramAlert(html, 'main-site-quota-exceeded').catch(() => {});
+  };
 
   // Cached Telegram Bot Username + Background Long-Polling Customer Service Worker
   let cachedTelegramBotUsername = '';
@@ -1769,6 +1913,9 @@ async function startServer() {
         }
       } else {
         const prodSnap = await safeAdminDb(() => adminDb.collection("products").limit(500).get());
+        if (prodSnap) {
+          trackServerFirestoreOp("bot:products-limit-500", "read", Math.max(1, prodSnap.size));
+        }
         if (prodSnap && !prodSnap.empty) {
           const list: Product[] = [];
           prodSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
@@ -3438,6 +3585,7 @@ async function startServer() {
     } else {
       try {
         const snap = await adminDb.collection("products").limit(1000).get();
+        trackServerFirestoreOp("products-backup:limit-1000", "read", Math.max(1, snap.size));
         if (!snap.empty) {
           snap.forEach((doc: any) => currentProducts.push({ id: doc.id, ...doc.data() }));
         }
@@ -3466,7 +3614,9 @@ async function startServer() {
     try {
       persisted = await saveDocReliable("products_backups", backupId, backupDoc);
       if (persisted) {
+        trackServerFirestoreOp("products-backup:write", "write", 1);
         const backupsSnap = await adminDb.collection("products_backups").orderBy("createdAt", "desc").limit(25).get();
+        trackServerFirestoreOp("products-backup:prune-read", "read", Math.max(1, backupsSnap.size));
         if (backupsSnap.size > 10) {
           const docsToDelete = backupsSnap.docs.slice(10);
           for (const oldDoc of docsToDelete) {
@@ -3596,6 +3746,7 @@ async function startServer() {
       if (adminDb && Date.now() >= serverFirestoreQuotaCooldownUntil) {
         try {
           const snap = await adminDb.collection("products").limit(500).get();
+          trackServerFirestoreOp("catalog-hydration:limit-500", "read", Math.max(1, snap.size));
           const fetched: any[] = [];
           snap.forEach((docSnap: any) => {
             fetched.push({ id: docSnap.id, ...docSnap.data() });
@@ -3645,10 +3796,24 @@ async function startServer() {
   app.get("/api/products/catalog", async (req, res) => {
     try {
       const now = Date.now();
-      const canForceRefresh =
+      let canForceRefresh = false;
+      if (
         req.query.force === '1' &&
         now >= serverFirestoreQuotaCooldownUntil &&
-        (now - serverCatalogCache.updatedAt) > 5 * 60 * 1000;
+        (now - serverCatalogCache.updatedAt) > 5 * 60 * 1000
+      ) {
+        const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        if (idToken) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(idToken);
+            const userRole = await resolveUserRoleWithDbFallback(decoded);
+            if (userRole && ['super_admin', 'sales', 'content_manager'].includes(userRole)) {
+              canForceRefresh = true;
+            }
+          } catch {}
+        }
+      }
       const products = await getOrHydrateSharedCatalogProducts(canForceRefresh);
 
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -3712,7 +3877,7 @@ async function startServer() {
         source: 'admin_upsert',
       };
       saveDiskCatalogSnapshot(nextList);
-      ctx.invalidateServerSupplierCostsCache();
+      ctx.invalidateCatalogRelatedCaches?.();
       return res.json({ success: true, upserted: sanitizedIncoming.length, count: nextList.length, updatedAt: now });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر مزامنة المنتج مع الذاكرة.") });
@@ -3738,6 +3903,7 @@ async function startServer() {
         source: 'admin_remove',
       };
       saveDiskCatalogSnapshot(nextList);
+      ctx.invalidateCatalogRelatedCaches?.();
       return res.json({ success: true, removedId: cleanId, count: nextList.length, updatedAt: now });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الكتالوج.") });
@@ -3762,7 +3928,7 @@ async function startServer() {
         source: 'admin_snapshot'
       };
       saveDiskCatalogSnapshot(sanitized);
-      ctx.invalidateServerSupplierCostsCache();
+      ctx.invalidateCatalogRelatedCaches?.();
       return res.json({ success: true, count: sanitized.length, updatedAt: now });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الكتالوج.") });
@@ -5138,6 +5304,17 @@ async function startServer() {
         }
       }
 
+      const cleanRestoredProducts = sanitizePublicCatalogProducts(targetBackup.products);
+      if (cleanRestoredProducts.length > 0) {
+        serverCatalogCache = {
+          products: cleanRestoredProducts,
+          updatedAt: Date.now(),
+          source: 'backup_restore'
+        };
+        saveDiskCatalogSnapshot(cleanRestoredProducts);
+      }
+      ctx.invalidateCatalogRelatedCaches?.();
+
       await addDocReliable("activity_logs", {
         type: "products_backup_restored",
         backupId: targetBackup.id,
@@ -5838,6 +6015,8 @@ async function startServer() {
         } catch (_) {}
       }
 
+      ctx.invalidateCatalogRelatedCaches?.();
+
       return res.json({
         success: true,
         safetyBackupId: safetySnapshot.meta.id,
@@ -6115,11 +6294,17 @@ async function startServer() {
         let ordersList: any[] = [];
         try {
           const snap = await safeAdminDb(() => adminDb.collection("orders").orderBy("date", "desc").limit(1000).get());
-          if (snap) snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          if (snap) {
+            trackServerFirestoreOp("sheets-export:orders-limit-1000", "read", Math.max(1, snap.size));
+            snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          }
         } catch (_) {
           try {
             const snap = await safeAdminDb(() => adminDb.collection("orders").limit(1000).get());
-            if (snap) snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+            if (snap) {
+              trackServerFirestoreOp("sheets-export:orders-limit-1000", "read", Math.max(1, snap.size));
+              snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+            }
           } catch {}
         }
 
@@ -6155,8 +6340,14 @@ async function startServer() {
             safeAdminDb(() => adminDb.collection("users").select('name', 'displayName', 'phone', 'email', 'city', 'createdAt', 'isAdmin', 'role').limit(1000).get()),
             safeAdminDb(() => adminDb.collection("orders").select('userId', 'uid', 'customerPhone', 'customerEmail', 'totalAmount', 'totalPrice').limit(1000).get())
           ]);
-          if (uSnap) uSnap.forEach((d: any) => usersList.push({ id: d.id, ...d.data() }));
-          if (oSnap) oSnap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          if (uSnap) {
+            trackServerFirestoreOp("sheets-export:users-limit-1000", "read", Math.max(1, uSnap.size));
+            uSnap.forEach((d: any) => usersList.push({ id: d.id, ...d.data() }));
+          }
+          if (oSnap) {
+            trackServerFirestoreOp("sheets-export:customers-orders-limit-1000", "read", Math.max(1, oSnap.size));
+            oSnap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          }
         } catch (_) {}
 
         const headers = ['معرف العميل', 'الاسم', 'الهاتف', 'البريد الإلكتروني', 'المدينة', 'عدد الطلبات', 'إجمالي المشتريات (TL)', 'تاريخ التسجيل'];
@@ -6189,7 +6380,10 @@ async function startServer() {
         const expensesList: any[] = [];
         try {
           const snap = await safeAdminDb(() => adminDb.collection("expenses").limit(1000).get());
-          if (snap) snap.forEach((d: any) => expensesList.push({ id: d.id, ...d.data() }));
+          if (snap) {
+            trackServerFirestoreOp("sheets-export:expenses-limit-1000", "read", Math.max(1, snap.size));
+            snap.forEach((d: any) => expensesList.push({ id: d.id, ...d.data() }));
+          }
         } catch (_) {}
 
         const headers = ['الكود', 'التاريخ', 'التصنيف', 'البيان', 'المورد', 'المبلغ (TL)'];
@@ -6218,10 +6412,17 @@ async function startServer() {
           getOrHydrateSharedCatalogProducts(false),
           safeAdminDb(() => adminDb.collection("expenses").select('amountTRY', 'amount').limit(1000).get())
         ]);
-        if (oSnap) oSnap.forEach((d: any) => ordersList.push(d.data()));
-        if (uCountSnap) usersCount = uCountSnap.data().count || 0;
+        if (oSnap) {
+          trackServerFirestoreOp("sheets-export:summary-orders-limit-1000", "read", Math.max(1, oSnap.size));
+          oSnap.forEach((d: any) => ordersList.push(d.data()));
+        }
+        if (uCountSnap) {
+          trackServerFirestoreOp("sheets-export:summary-users-count", "read", 1);
+          usersCount = uCountSnap.data().count || 0;
+        }
         if (Array.isArray(cachedProds) && cachedProds.length > 0) productsCount = cachedProds.length;
         if (eSnap) {
+          trackServerFirestoreOp("sheets-export:summary-expenses-limit-1000", "read", Math.max(1, eSnap.size));
           eSnap.forEach((d: any) => {
             const data = d.data();
             expensesTotal += Number(data.amountTRY ?? data.amount ?? 0);
@@ -6360,6 +6561,7 @@ async function startServer() {
       const existingIds = new Set<string>();
       try {
         const snap = await adminDb.collection("products").select().get();
+        trackServerFirestoreOp("sheets-sync:products-select", "read", Math.max(1, snap.size));
         snap.forEach((d: any) => existingIds.add(d.id));
       } catch (_) {
         PRODUCTS_DB.forEach(p => existingIds.add(p.id));
@@ -6651,6 +6853,9 @@ async function startServer() {
       }
 
       if (!isDryRun) {
+        if (syncedCount > 0) {
+          ctx.invalidateCatalogRelatedCaches?.({ resetTtlOnly: true });
+        }
         await addDocReliable("activity_logs", {
           type: "google_sheets_webhook_sync",
           caller: authorizedCaller,

@@ -1,7 +1,5 @@
 import { Category, Product, Lang } from './types';
 
-export type LanguageType = Lang;
-
 /**
  * Central Translations Dictionary for Alaa Reklam Platform
  * Complete Coverage for Arabic (ar), Turkish (tr), and English (en)

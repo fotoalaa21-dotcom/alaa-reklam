@@ -57,7 +57,7 @@ const NavbarMobileMenu: React.FC<NavbarMobileMenuProps> = ({
   const [mobileCatsOpen, setMobileCatsOpen] = useState(false);
 
   return (
-    <div className="lg:hidden bg-white border-t border-slate-200 p-4 shadow-2xl space-y-2.5 animate-fade-in text-slate-800 relative z-[999] rounded-b-3xl">
+    <div className="lg:hidden bg-white border-t border-slate-200 p-4 shadow-2xl space-y-2.5 animate-fade-in text-slate-800 absolute top-full inset-x-0 z-[110] max-h-[calc(100dvh-var(--header-height,64px))] overflow-y-auto rounded-b-3xl">
       {/* Mobile Search Bar inline */}
       <div className="relative mb-3 md:hidden">
         <input
@@ -383,17 +383,6 @@ const NavbarMobileMenu: React.FC<NavbarMobileMenuProps> = ({
         )}
       </button>
 
-      {currentUser && onLogout && (
-        <button
-          type="button"
-          onClick={onLogout}
-          className="w-full text-start py-2.5 px-3 rounded-xl transition flex items-center gap-2.5 font-black text-rose-600 hover:bg-rose-50 min-h-[42px] active:scale-98 text-xs border-b border-slate-100"
-        >
-          <LogOut className="w-4 h-4 text-rose-500 shrink-0" strokeWidth={1.9} />
-          <span>{tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}</span>
-        </button>
-      )}
-
       <div className="grid grid-cols-2 gap-2 pt-1">
         <button
           onClick={() => {
@@ -432,6 +421,21 @@ const NavbarMobileMenu: React.FC<NavbarMobileMenuProps> = ({
         <i className="fas fa-camera-retro text-sm"></i>
         <span>{tr3('القياس الذكي بالكاميرا', 'Kamerayla Akıllı Ölçüm', 'Smart Camera Measure')}</span>
       </button>
+
+      {currentUser && onLogout && (
+        <div className="pt-2.5 mt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label={tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}
+            title={tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}
+            className="w-full text-start py-2.5 px-3 rounded-xl transition flex items-center gap-2.5 font-black text-rose-600 hover:bg-rose-50 min-h-[42px] active:scale-98 text-xs shrink-0"
+          >
+            <LogOut className="w-4 h-4 text-rose-500 shrink-0" strokeWidth={1.9} />
+            <span>{tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

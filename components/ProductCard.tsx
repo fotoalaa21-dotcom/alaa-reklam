@@ -215,7 +215,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
         <button
           type="button"
           onClick={handleCartClick}
-          className={`group/btn w-full min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+          className={`group/btn w-full h-10 px-3 rounded-xl border text-xs font-bold leading-none transition-all duration-150 active:scale-[0.98] cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap ${
             justAdded
               ? 'bg-emerald-600 text-white border-emerald-600'
               : 'bg-zinc-50 hover:bg-orange-600 text-zinc-800 hover:text-white border-zinc-200 hover:border-orange-600'

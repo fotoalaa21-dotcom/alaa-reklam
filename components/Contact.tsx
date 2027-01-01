@@ -15,6 +15,7 @@ import {
 } from '../utils/uploadAndCheckoutValidation';
 import { compressImageToWebP } from '../utils/imageCompressor';
 import { AnimatedSendPlaneIcon, AnimatedOrbitalLoader } from './ui/MicroIcons';
+import { Button, Input, Textarea } from './ui';
 
 interface ContactProps {
   lang: Lang;
@@ -415,7 +416,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
         </div>
 
         {/* Direct Contact & Inquiry Form */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-lg border border-slate-200/80 flex flex-col justify-between">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-zinc-200/90 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
               <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 flex items-center gap-2">
@@ -471,75 +472,70 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 mb-1.5">
                     {tr3('الاسم الكامل *', 'Ad Soyad *', 'Full Name *')}
                   </label>
-                  <input
+                  <Input
                     type="text"
                     required
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     placeholder={tr3('الاسم الثلاثي أو اسم الشركة', 'Adınız veya Firma Adı', 'Full name or company')}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent transition"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 mb-1.5">
                     {tr3('رقم الهاتف', 'Telefon Numarası', 'Phone Number')}
                   </label>
-                  <input
+                  <Input
                     type="tel"
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="+90 5XX XXX XX XX"
                     dir="ltr"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent transition"
                   />
                 </div>
               </div>
 
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 mb-1.5">
                     {tr3('البريد الإلكتروني', 'E-posta', 'Email Address')}
                   </label>
-                  <input
+                  <Input
                     type="email"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     placeholder="name@example.com"
                     dir="ltr"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent transition"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 mb-1.5">
                     {tr3('الموضوع / الخدمة', 'Konu / Hizmet', 'Subject / Service')}
                   </label>
-                  <input
+                  <Input
                     type="text"
                     value={formData.subject}
                     onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
                     placeholder={tr3('طلب عرض سعر / استفسار', 'Fiyat teklifi / Bilgi', 'Quote Request / Inquiry')}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-zinc-700 mb-1.5">
                   {tr3('نص الرسالة أو تفاصيل الطلب *', 'Mesajınız veya Talep Detayları *', 'Message or Order Details *')}
                 </label>
-                <textarea
+                <Textarea
                   required
                   rows={4}
                   value={formData.message}
                   onChange={(e) => setFormData({ ...formData, message: e.target.value })}
                   placeholder={tr3('اكتب تفاصيل طلبك، المقاسات، الكمية، أو استفسارك هنا...', 'Talebinizin detaylarını, ölçü ve adedini buraya yazabilirsiniz...', 'Write your inquiry, dimensions, quantity, or order details here...')}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent transition resize-y"
-                ></textarea>
+                />
 
                 {/* File & Image Attachment Control right under Message Box */}
                 <div className="mt-2.5">
@@ -556,9 +552,9 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
                       htmlFor="contact-file-upload"
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-orange-50 border border-dashed border-slate-300 hover:border-orange-400 text-xs font-bold text-slate-700 hover:text-orange-700 transition cursor-pointer"
+                      className="inline-flex items-center gap-2 h-9 px-3.5 rounded-xl bg-zinc-50 hover:bg-orange-50 border border-dashed border-zinc-300 hover:border-orange-400 text-xs font-bold text-zinc-700 hover:text-orange-700 transition cursor-pointer"
                     >
-                      <Paperclip className="w-3.5 h-3.5 text-orange-600" />
+                      <Paperclip className="w-4 h-4 text-orange-600 shrink-0" />
                       <span>
                         {tr3(
                           'إرفاق صورة أو ملف تصميم (اختياري)',
@@ -642,23 +638,25 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                 </span>
               </label>
 
-              <button
+              <Button
                 type="submit"
+                size="lg"
+                variant="default"
                 disabled={isSubmitting || !privacyConsent}
-                className="group w-full py-3 px-6 bg-orange-600 hover:bg-orange-700 text-white font-bold rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer active:scale-[0.99]"
+                className="group w-full shadow-sm"
               >
                 {isSubmitting ? (
                   <>
-                    <AnimatedOrbitalLoader size={20} />
+                    <AnimatedOrbitalLoader size={18} />
                     <span>{tr3('جارٍ الإرسال...', 'Gönderiliyor...', 'Sending...')}</span>
                   </>
                 ) : (
                   <>
-                    <AnimatedSendPlaneIcon sent={submitStatus?.type === 'success'} size={19} />
+                    <AnimatedSendPlaneIcon sent={submitStatus?.type === 'success'} size={18} />
                     <span>{tr3('إرسال الرسالة الآن', 'Mesajı Şimdi Gönder', 'Send Message Now')}</span>
                   </>
                 )}
-              </button>
+              </Button>
             </form>
           </div>
 

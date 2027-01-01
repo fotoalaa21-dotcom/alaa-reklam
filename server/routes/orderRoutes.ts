@@ -1168,17 +1168,35 @@ export function registerOrderRoutes(app: express.Express, ctx: ServerContext) {
       (finalOrder as any).loyaltyPointsRevoked = false;
       (finalOrder as any).inventoryRestocked = false;
 
-      // 12. Write Order + Loyalty Points Deduction + Stock Deduction + Coupon Usage Increment atomically via Firestore Transaction (with safe fallback)
+      // 12. Write Order + Idempotency Key + Loyalty Points Deduction + Stock Deduction + Coupon Usage Increment
+      // STRICTLY atomically inside a single Firestore Transaction (no non-atomic fallback).
+      const idempotencyExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       let transactionSucceeded = false;
       let couponExhaustedInTx = false;
       let pointsInsufficientInTx = false;
+      let txIdempotentRecord: any = null;
       try {
         await adminDb.runTransaction(async (t) => {
           const orderRef = adminDb.collection("orders").doc(finalOrderId);
+          const idemRef = idempotencyKey
+            ? adminDb.collection("idempotency_keys").doc(idempotencyKey)
+            : null;
           let userRef: FirebaseFirestore.DocumentReference | null = null;
           let userSnap: FirebaseFirestore.DocumentSnapshot | null = null;
           let couponRef: FirebaseFirestore.DocumentReference | null = null;
           let couponSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+
+          // Read idempotency key FIRST inside the transaction to prevent TOCTOU double-orders
+          if (idemRef) {
+            const idemSnap = await t.get(idemRef);
+            if (idemSnap.exists) {
+              const existingData = idemSnap.data() as any;
+              if (existingData?.order) {
+                txIdempotentRecord = existingData;
+                throw new Error("IDEMPOTENT_REPLAY");
+              }
+            }
+          }
 
           if (finalUserId && !isGuestOrder) {
             userRef = adminDb.collection("users").doc(String(finalUserId));
@@ -1225,8 +1243,20 @@ export function registerOrderRoutes(app: express.Express, ctx: ServerContext) {
             }
           }
 
-          // Write order
+          // Write order atomically
           t.set(orderRef, cleanUndefined(finalOrder));
+
+          // Write idempotency lock atomically in the same transaction
+          if (idemRef) {
+            t.set(idemRef, {
+              orderId: finalOrderId,
+              userId: finalUserId || null,
+              guestSessionId: guestSessionId || null,
+              order: cleanUndefined(finalOrder),
+              createdAt: nowIso,
+              expiresAt: idempotencyExpiresAt
+            });
+          }
 
           // Atomically increment coupon usedCount and usedBy[finalUserId]
           if (couponRef && couponSnap && couponSnap.exists) {
@@ -1264,6 +1294,45 @@ export function registerOrderRoutes(app: express.Express, ctx: ServerContext) {
         });
         transactionSucceeded = true;
       } catch (txErr: any) {
+        if (txIdempotentRecord) {
+          const storedOrderId = txIdempotentRecord.orderId || txIdempotentRecord.order?.id;
+          const storedUserId = txIdempotentRecord.userId ?? txIdempotentRecord.order?.userId ?? null;
+          const storedGuestSessionId = txIdempotentRecord.guestSessionId ?? txIdempotentRecord.order?.guestSessionId ?? null;
+          if (idempotencyKey) {
+            idempotencyStore.set(idempotencyKey, {
+              order: txIdempotentRecord.order,
+              orderId: storedOrderId,
+              userId: storedUserId,
+              guestSessionId: storedGuestSessionId,
+              timestamp: Date.now()
+            });
+          }
+          const replayAuth = authorizeIdempotentOrderReplay({
+            storedOrder: txIdempotentRecord.order,
+            storedUserId,
+            storedGuestSessionId,
+            callerUid: authenticatedUid,
+            callerGuestSessionId,
+            callerOrderToken
+          });
+          if (!replayAuth.allowed) {
+            await recordSecurityIncident("IDEMPOTENCY_OWNERSHIP_MISMATCH", {
+              idempotencyKey,
+              orderId: storedOrderId,
+              callerUid: authenticatedUid || 'anonymous'
+            }, req);
+            return res.status(replayAuth.statusCode).json({ error: replayAuth.error });
+          }
+          return res.status(200).json({
+            success: true,
+            order: replayAuth.sanitizedOrder,
+            orderId: storedOrderId,
+            ...(replayAuth.includeTrackingToken && replayAuth.sanitizedOrder?.trackingToken
+              ? { trackingToken: replayAuth.sanitizedOrder.trackingToken }
+              : {}),
+            idempotentReplay: true
+          });
+        }
         if (pointsInsufficientInTx) {
           return res.status(400).json({
             error: "رصيد نقاط الولاء غير كافٍ لتطبيق هذا الخصم. يرجى تحديث الصفحة والمحاولة مجدداً."
@@ -1274,65 +1343,35 @@ export function registerOrderRoutes(app: express.Express, ctx: ServerContext) {
             error: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا قبل إتمام الطلب."
           });
         }
-        // Fail closed when loyalty points discount is requested so redeemed points can NEVER be bypassed or reused
-        if (ptsUsedForOrder > 0) {
-          console.error(`❌ [Order Transaction Aborted] Refusing fallback for order #${finalOrderId} because loyalty points (${ptsUsedForOrder}) could not be atomically deducted:`, txErr);
-          return res.status(503).json({
-            success: false,
-            error: "تعذر خصم نقاط الولاء وإتمام الطلب بشكل آمن حالياً، يرجى المحاولة مرة أخرى."
-          });
-        }
-        // Fallback via Admin SDK only if transaction failed transiently and NO points were redeemed
-        finalOrder.needsStockReview = true;
-        (finalOrder as any).loyaltyPointsAwarded = false;
-        (finalOrder as any).loyaltyPointsAwardedAmount = 0;
+        // Fail closed on ALL transaction failures: never write a partial/unguarded order outside the transaction
         const txErrorMessage = String(txErr?.message || txErr);
-        console.warn(`⚠️ [Order Transaction Fallback] Order #${finalOrderId} attempting direct Admin SDK write:`, txErrorMessage);
-        const directOrderSaved = await saveDocReliable("orders", finalOrderId, finalOrder);
-        if (!directOrderSaved) {
-          return res.status(503).json({
-            success: false,
-            error: "تعذر حفظ الطلب حالياً، يرجى المحاولة لاحقاً"
-          });
-        }
-        await recordSecurityIncident("ORDER_TRANSACTION_FALLBACK", {
+        console.error(`❌ [Order Transaction Aborted] Refusing non-atomic fallback for order #${finalOrderId}:`, txErrorMessage);
+        await recordSecurityIncident("ORDER_TRANSACTION_ABORTED", {
           orderId: finalOrderId,
           error: txErrorMessage,
-          needsStockReview: true
-        }, req);
-        await saveDocReliable("activity_logs", `TX_WARN_${finalOrderId}`, {
-          id: `TX_WARN_${finalOrderId}`,
-          action: `⚠️ تنبيه مراجعة مخزون/نقاط للطلب #${finalOrderId} (needsStockReview: true)`,
-          user: cleanCustName || "system",
-          timestamp: nowIso,
-          details: `Order #${finalOrderId} transaction fallback triggered: ${txErrorMessage}`
+          ptsUsedForOrder
+        }, req).catch(() => {});
+        return res.status(503).json({
+          success: false,
+          error: "تعذر إتمام وحفظ الطلب بشكل آمن حالياً. لم يتم خصم أي مبلغ أو مخزون، يرجى المحاولة مرة أخرى."
         });
       }
 
       console.log(`✅ [Server Order] Order #${finalOrderId} securely persisted in Firestore (tx=${transactionSucceeded}) with total: ${finalOrder.totalAmount} TL`);
 
-      // 13. Persist Idempotency Key record ONLY after confirmed Firestore save (with owner binding)
-      if (idempotencyKey) {
-        const idemSaved = await saveDocReliable("idempotency_keys", idempotencyKey, {
+      // 13. Mirror committed Idempotency Key in fast in-memory cache
+      if (idempotencyKey && transactionSucceeded) {
+        if (idempotencyStore.size >= 5000) {
+          const oldestIdemKey = idempotencyStore.keys().next().value;
+          if (oldestIdemKey) idempotencyStore.delete(oldestIdemKey);
+        }
+        idempotencyStore.set(idempotencyKey, {
+          order: finalOrder,
           orderId: finalOrderId,
           userId: finalUserId || null,
           guestSessionId: guestSessionId || null,
-          order: finalOrder,
-          createdAt: nowIso
+          timestamp: Date.now()
         });
-        if (idemSaved) {
-          if (idempotencyStore.size >= 5000) {
-            const oldestIdemKey = idempotencyStore.keys().next().value;
-            if (oldestIdemKey) idempotencyStore.delete(oldestIdemKey);
-          }
-          idempotencyStore.set(idempotencyKey, {
-            order: finalOrder,
-            orderId: finalOrderId,
-            userId: finalUserId || null,
-            guestSessionId: guestSessionId || null,
-            timestamp: Date.now()
-          });
-        }
       }
 
       // 15. Record system activity log in background (non-blocking after confirmed order save)

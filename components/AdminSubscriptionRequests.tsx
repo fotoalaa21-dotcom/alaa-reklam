@@ -8,10 +8,20 @@ interface SubscriptionRequest {
   restaurantId: string;
   email: string;
   plan: 'monthly' | 'yearly';
-  status: 'pending' | 'approved';
+  status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
   approvedAt?: string;
+  source?: string;
+  paymentReference?: string;
+  claimedAmount?: number | null;
 }
+
+const formatClaimedAmount = (value?: number | null): string => {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+    return '-';
+  }
+  return `${Number(value).toLocaleString('en-US')} TRY`;
+};
 
 interface AdminSubscriptionRequestsProps {
   lang: 'ar' | 'tr';
@@ -64,25 +74,7 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
       }
 
       const approveData = await approveRes.json();
-      const { subsiteId } = approveData;
-
-      // 2. Trigger the renew endpoint using the subsite ID
-      const durationDays = request.plan === 'yearly' ? 365 : 30;
-      const renewRes = await authFetch(`/api/admin/subsites/${encodeURIComponent(subsiteId)}/renew`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          durationDays,
-          plan: request.plan
-        })
-      });
-
-      if (!renewRes.ok) {
-        const errData = await renewRes.json().catch(() => ({}));
-        throw new Error(errData.error || 'Renewal API failed');
-      }
+      const durationDays = Number(approveData?.data?.daysAdded) || (request.plan === 'yearly' ? 365 : 30);
 
       showToast(
         isAr 
@@ -148,6 +140,9 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
                 <th className="px-4 py-3">{isAr ? 'معرّف المطعم' : 'Restoran No'}</th>
                 <th className="px-4 py-3">{isAr ? 'البريد الإلكتروني' : 'E-posta'}</th>
                 <th className="px-4 py-3">{isAr ? 'الباقة المطلوبة' : 'İstenen Plan'}</th>
+                <th className="px-4 py-3">{isAr ? 'المصدر' : 'Kaynak'}</th>
+                <th className="px-4 py-3">{isAr ? 'مرجع الدفع' : 'Ödeme Referansı'}</th>
+                <th className="px-4 py-3">{isAr ? 'المبلغ المصرّح به' : 'Beyan Edilen Tutar'}</th>
                 <th className="px-4 py-3">{isAr ? 'الحالة' : 'Durum'}</th>
                 <th className="px-4 py-3">{isAr ? 'تاريخ التقديم' : 'Tarih'}</th>
                 <th className="px-4 py-3 text-center">{isAr ? 'العمليات' : 'İşlemler'}</th>
@@ -156,17 +151,34 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
             <tbody className="divide-y divide-slate-100">
               {requests.map((req) => (
                 <tr key={req.id} className="hover:bg-slate-50/50 transition">
-                  <td className="px-4 py-3.5 font-bold text-slate-700">{req.id}</td>
+                  <td className="px-4 py-3.5 font-bold text-slate-700 font-mono">{req.id}</td>
                   <td className="px-4 py-3.5 font-extrabold text-blue-600 font-mono">{req.restaurantId}</td>
-                  <td className="px-4 py-3.5 text-slate-600">{req.email}</td>
+                  <td className="px-4 py-3.5 text-slate-600">{req.email || '-'}</td>
                   <td className="px-4 py-3.5">
                     <Badge variant="outline" className={req.plan === 'yearly' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-700 border-slate-200'}>
                       {req.plan === 'yearly' ? (isAr ? 'سنوي 🎁' : 'Yıllık 🎁') : (isAr ? 'شهري' : 'Aylık')}
                     </Badge>
                   </td>
+                  <td className="px-4 py-3.5 text-slate-600 font-mono">{req.source || '-'}</td>
+                  <td className="px-4 py-3.5 text-slate-600 font-mono">
+                    <bdi dir="ltr">{req.paymentReference || '-'}</bdi>
+                  </td>
+                  <td className="px-4 py-3.5 font-bold text-slate-800 font-mono">
+                    <bdi dir="ltr">{formatClaimedAmount(req.claimedAmount)}</bdi>
+                  </td>
                   <td className="px-4 py-3.5">
-                    <Badge variant="outline" className={req.status === 'approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-orange-50 text-orange-700 border-orange-200'}>
-                      {req.status === 'approved' ? (isAr ? 'مقبول ومفعّل' : 'Onaylandı') : (isAr ? 'قيد الانتظار' : 'Beklemede')}
+                    <Badge variant="outline" className={
+                      req.status === 'approved'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : req.status === 'rejected'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-orange-50 text-orange-700 border-orange-200'
+                    }>
+                      {req.status === 'approved'
+                        ? (isAr ? 'مقبول ومفعّل' : 'Onaylandı')
+                        : req.status === 'rejected'
+                          ? (isAr ? 'مرفوض' : 'Reddedildi')
+                          : (isAr ? 'قيد الانتظار' : 'Beklemede')}
                     </Badge>
                   </td>
                   <td className="px-4 py-3.5 text-slate-500 font-mono">{new Date(req.createdAt).toLocaleDateString('en-US')}</td>

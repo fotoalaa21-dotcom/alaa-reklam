@@ -26,7 +26,7 @@ const NavbarMegaMenu: React.FC<NavbarMegaMenuProps> = ({
     <div
       onMouseEnter={() => setShowMegaMenu(true)}
       onMouseLeave={() => setShowMegaMenu(false)}
-      className="absolute top-full left-0 right-0 bg-white border-t border-slate-200 shadow-2xl rounded-b-[24px] p-6 lg:p-8 z-55 animate-fade-in w-full max-w-[1680px] mx-auto max-h-[78vh] overflow-y-auto"
+      className="absolute top-full left-0 right-0 bg-white border-t border-slate-200 shadow-2xl rounded-b-[24px] p-6 lg:p-8 z-[95] animate-fade-in w-full max-w-[1680px] mx-auto max-h-[calc(100dvh-var(--header-height,148px)-16px)] overflow-y-auto"
     >
       {/* Header & Quick Search Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-slate-100 pb-5 mb-6">

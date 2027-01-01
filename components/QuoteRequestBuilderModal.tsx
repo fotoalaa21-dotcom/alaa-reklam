@@ -14,6 +14,20 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { checkRateLimit, CONTACT_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
+import { loadFormDraft, useFormDraft } from '../hooks/useFormDraft';
+
+const QUOTE_DRAFT_KEY = 'alaa_quote_builder_draft_v1';
+
+interface QuoteDraftState {
+  urgency: 'normal' | 'express' | 'urgent';
+  quoteItems: QuoteItem[];
+  searchQuery: string;
+  itemQuantity: number;
+  itemWidth: string;
+  itemHeight: string;
+  itemSpecs: string;
+  itemNotes: string;
+}
 
 interface QuoteItem {
   id: string;
@@ -46,7 +60,9 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
 }) => {
   const isAr = lang === 'ar';
 
-  // Customer Contact Info
+  const initialDraft = useMemo(() => loadFormDraft<QuoteDraftState>(QUOTE_DRAFT_KEY), []);
+
+  // Customer Contact Info (never persisted in draft — populated from user profile)
   const [customerName, setCustomerName] = useState(() => {
     if (currentUser) {
       return `${currentUser.name || ''} ${currentUser.lastName || ''}`.trim();
@@ -59,7 +75,9 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
     }
     return '';
   });
-  const [urgency, setUrgency] = useState<'normal' | 'express' | 'urgent'>('normal');
+  const [urgency, setUrgency] = useState<'normal' | 'express' | 'urgent'>(
+    initialDraft?.urgency === 'express' || initialDraft?.urgency === 'urgent' ? initialDraft.urgency : 'normal'
+  );
 
   useEffect(() => {
     if (currentUser) {
@@ -73,19 +91,39 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
   }, [currentUser]);
 
   // Selected Quote Items list
-  const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([]);
+  const [quoteItems, setQuoteItems] = useState<QuoteItem[]>(() =>
+    Array.isArray(initialDraft?.quoteItems) ? initialDraft.quoteItems : []
+  );
 
   // Smart Search & Manual Input State
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => initialDraft?.searchQuery || '');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isSearchingOpen, setIsSearchingOpen] = useState(false);
 
   // Item specs & details
-  const [itemQuantity, setItemQuantity] = useState<number>(1);
-  const [itemWidth, setItemWidth] = useState('');
-  const [itemHeight, setItemHeight] = useState('');
-  const [itemSpecs, setItemSpecs] = useState('');
-  const [itemNotes, setItemNotes] = useState('');
+  const [itemQuantity, setItemQuantity] = useState<number>(() =>
+    typeof initialDraft?.itemQuantity === 'number' && initialDraft.itemQuantity >= 1 ? initialDraft.itemQuantity : 1
+  );
+  const [itemWidth, setItemWidth] = useState(() => initialDraft?.itemWidth || '');
+  const [itemHeight, setItemHeight] = useState(() => initialDraft?.itemHeight || '');
+  const [itemSpecs, setItemSpecs] = useState(() => initialDraft?.itemSpecs || '');
+  const [itemNotes, setItemNotes] = useState(() => initialDraft?.itemNotes || '');
+
+  // Persist only non-personal quote details temporarily in sessionStorage (exclude personal info & base64 images)
+  const draftPayload = useMemo(
+    () => ({
+      urgency,
+      quoteItems: quoteItems.map(({ imageUrls: _imgs, ...rest }) => rest),
+      searchQuery,
+      itemQuantity,
+      itemWidth,
+      itemHeight,
+      itemSpecs,
+      itemNotes,
+    }),
+    [urgency, quoteItems, searchQuery, itemQuantity, itemWidth, itemHeight, itemSpecs, itemNotes]
+  );
+  const { clearDraft } = useFormDraft(QUOTE_DRAFT_KEY, draftPayload, isOpen);
   
   // Reference Images
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
@@ -309,6 +347,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
     } catch (_) {}
 
     setIsSubmitting(false);
+    clearDraft();
 
     // Open WhatsApp directly with formatted request
     const waUrl = `https://wa.me/${CONTACT_INFO.whatsapp}?text=${getWhatsAppMessage()}`;
@@ -319,7 +358,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-3xl w-[95vw] md:w-[750px] p-0 overflow-hidden rounded-3xl border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[88vh]">
+      <DialogContent className="max-w-3xl w-[95vw] md:w-[750px] p-0 overflow-hidden rounded-3xl border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[88dvh]">
         {/* Header Bar */}
         <DialogHeader className="bg-gradient-to-r from-slate-900 via-slate-800 to-amber-950 text-white p-5 md:p-6 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-3 pe-8">

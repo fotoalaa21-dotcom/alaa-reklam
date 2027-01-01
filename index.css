@@ -374,11 +374,49 @@ select {
 }
 
 /* =========================================================================
-   Mobile Safe-Area & Samsung/Android Fixed Bottom Navigation Hardening
+   Mobile & iPad Responsive Hardening, iOS Zoom Prevention & Accessibility
    ========================================================================= */
+:root {
+  --header-height: 60px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --header-height: 148px;
+  }
+}
+
+html,
+body {
+  overflow-x: clip;
+  scroll-padding-top: 20px;
+}
+
+/* Prevent iOS Safari automatic zoom when focusing form inputs (< 16px) */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* Keep technical fields (+90 phone, email, URL) readable LTR inside RTL interfaces */
+[dir="rtl"] input[type="tel"],
+[dir="rtl"] input[type="email"],
+[dir="rtl"] input[type="url"] {
+  direction: ltr;
+  text-align: right;
+}
+
 .safe-bottom,
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-x {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 #bottom-nav-bar {
@@ -628,3 +666,249 @@ main .bg-white.shadow-xl:not(.fixed) {
     stroke-dashoffset: 0;
   }
 }
+
+/* ============================================================================
+   Kinetic Category Icon Animations (Lordicon-Inspired, Compositor-Only)
+   ============================================================================ */
+
+.cat-tile {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 200ms ease,
+              background-color 200ms ease,
+              box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cat-tile:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px -14px rgba(234, 88, 12, 0.24), 0 4px 10px -6px rgba(24, 24, 27, 0.08);
+}
+
+.cat-tile:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.cat-tile-accent-bar {
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease;
+  opacity: 0;
+}
+
+.cat-tile:hover .cat-tile-accent-bar,
+.cat-tile:focus-visible .cat-tile-accent-bar {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.cat-svg-stage {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+}
+
+/* 1. Signage & Billboards: Spotlight shimmer + subtle board float + light sheen */
+@keyframes cat-lamp-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.25); }
+}
+
+@keyframes cat-sheen-sweep {
+  0%, 100% { transform: translateX(-8px); opacity: 0.18; }
+  50% { transform: translateX(8px); opacity: 0.5; }
+}
+
+@keyframes cat-board-sway {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-1.5px) rotate(-0.8deg); }
+}
+
+.cat-anim-lamp-1 { transform-box: fill-box; transform-origin: center; animation: cat-lamp-pulse 2.2s ease-in-out infinite 0s; }
+.cat-anim-lamp-2 { transform-box: fill-box; transform-origin: center; animation: cat-lamp-pulse 2.2s ease-in-out infinite 0.35s; }
+.cat-anim-lamp-3 { transform-box: fill-box; transform-origin: center; animation: cat-lamp-pulse 2.2s ease-in-out infinite 0.7s; }
+.cat-anim-sheen { transform-box: fill-box; transform-origin: center; animation: cat-sheen-sweep 3.2s ease-in-out infinite; }
+.cat-anim-board { transform-box: fill-box; transform-origin: 50% 80%; animation: cat-board-sway 4s ease-in-out infinite; }
+
+.cat-tile:hover .cat-anim-lamp-1,
+.cat-tile:hover .cat-anim-lamp-2,
+.cat-tile:hover .cat-anim-lamp-3 { animation-duration: 0.9s; }
+.cat-tile:hover .cat-anim-sheen { animation-duration: 1.2s; }
+
+/* 2. Business Cards: Dual-card luxury fan glide */
+@keyframes cat-card-front {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  50% { transform: translate(-2.5px, -3px) rotate(-3.5deg); }
+}
+
+@keyframes cat-card-back {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  50% { transform: translate(2.5px, 2.5px) rotate(3deg); }
+}
+
+.cat-anim-card-front { transform-box: fill-box; transform-origin: center; animation: cat-card-front 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.cat-anim-card-back { transform-box: fill-box; transform-origin: center; animation: cat-card-back 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+
+.cat-tile:hover .cat-anim-card-front { animation-duration: 1.1s; }
+.cat-tile:hover .cat-anim-card-back { animation-duration: 1.1s; }
+
+/* 3. Paper Printing: Sheet feeding out + status LEDs */
+@keyframes cat-paper-feed {
+  0%, 100% { transform: translateY(-4px); opacity: 0.92; }
+  45%, 65% { transform: translateY(3px); opacity: 1; }
+}
+
+@keyframes cat-led-blink {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.cat-anim-paper-feed { transform-box: fill-box; transform-origin: top center; animation: cat-paper-feed 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.cat-anim-led-1 { animation: cat-led-blink 1.6s ease-in-out infinite 0s; }
+.cat-anim-led-2 { animation: cat-led-blink 1.6s ease-in-out infinite 0.5s; }
+
+.cat-tile:hover .cat-anim-paper-feed { animation-duration: 1.1s; }
+.cat-tile:hover .cat-anim-led-1,
+.cat-tile:hover .cat-anim-led-2 { animation-duration: 0.55s; }
+
+/* 4. Stands & Flags: Flag waving in breeze + subtle roll-up pulse */
+@keyframes cat-flag-wave {
+  0%, 100% { transform: rotate(0deg) skewY(0deg); }
+  35% { transform: rotate(3.2deg) skewY(-2deg); }
+  70% { transform: rotate(-2.2deg) skewY(1.5deg); }
+}
+
+@keyframes cat-rollup-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+.cat-anim-flag-wave { transform-box: fill-box; transform-origin: 12% 95%; animation: cat-flag-wave 2.6s ease-in-out infinite; }
+.cat-anim-rollup { transform-box: fill-box; transform-origin: bottom center; animation: cat-rollup-float 3.4s ease-in-out infinite; }
+
+.cat-tile:hover .cat-anim-flag-wave { animation-duration: 1s; }
+
+/* 5. Packaging & Boxes: Gentle bag pendulum + emblem gleam */
+@keyframes cat-bag-swing {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  30% { transform: rotate(-3.5deg) translateY(-1.5px); }
+  70% { transform: rotate(3deg) translateY(-1px); }
+}
+
+@keyframes cat-diamond-pulse {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  50% { transform: scale(1.18) rotate(12deg); }
+}
+
+.cat-anim-bag-swing { transform-box: fill-box; transform-origin: 50% 18%; animation: cat-bag-swing 3.2s ease-in-out infinite; }
+.cat-anim-diamond { transform-box: fill-box; transform-origin: center; animation: cat-diamond-pulse 2.8s ease-in-out infinite; }
+
+.cat-tile:hover .cat-anim-bag-swing { animation-duration: 1.05s; }
+.cat-tile:hover .cat-anim-diamond { animation-duration: 0.9s; }
+
+/* 6. Promo Gifts: Playful gift lid & bow peek-bounce */
+@keyframes cat-gift-lid {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  40% { transform: translateY(-4.5px) rotate(-2.5deg); }
+  55% { transform: translateY(-3.5px) rotate(2deg); }
+  75% { transform: translateY(0.5px) rotate(0deg); }
+}
+
+.cat-anim-gift-lid { transform-box: fill-box; transform-origin: center; animation: cat-gift-lid 2.9s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.cat-tile:hover .cat-anim-gift-lid { animation-duration: 1s; }
+
+/* 7. Laser & Events: Layered plaque glide + sequential laser etching lines */
+@keyframes cat-plaque-front {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-2px, -2.5px); }
+}
+
+@keyframes cat-laser-line {
+  0%, 100% { opacity: 0.4; transform: scaleX(0.82); }
+  50% { opacity: 1; transform: scaleX(1.06); }
+}
+
+.cat-anim-plaque-front { transform-box: fill-box; transform-origin: center; animation: cat-plaque-front 3.2s ease-in-out infinite; }
+.cat-anim-laser-1 { transform-box: fill-box; transform-origin: left center; animation: cat-laser-line 2.1s ease-in-out infinite 0s; }
+.cat-anim-laser-2 { transform-box: fill-box; transform-origin: left center; animation: cat-laser-line 2.1s ease-in-out infinite 0.35s; }
+.cat-anim-laser-3 { transform-box: fill-box; transform-origin: left center; animation: cat-laser-line 2.1s ease-in-out infinite 0.7s; }
+
+.cat-tile:hover .cat-anim-laser-1,
+.cat-tile:hover .cat-anim-laser-2,
+.cat-tile:hover .cat-anim-laser-3 { animation-duration: 0.85s; }
+
+/* 8. Official Stamps: Authentic stamp press + expanding seal impression ring */
+@keyframes cat-stamp-press {
+  0%, 18%, 100% { transform: translateY(-3.5px) scale(1); }
+  45% { transform: translateY(5.5px) scale(0.98, 0.94); }
+  62% { transform: translateY(5.5px) scale(1.02, 0.96); }
+  80% { transform: translateY(-4.5px) scale(1.01); }
+}
+
+@keyframes cat-stamp-ring {
+  0%, 35% { opacity: 0.45; transform: scale(0.86); }
+  55% { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 0.45; transform: scale(0.86); }
+}
+
+.cat-anim-stamp-body { transform-box: fill-box; transform-origin: center bottom; animation: cat-stamp-press 2.7s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.cat-anim-stamp-ring { transform-box: fill-box; transform-origin: center; animation: cat-stamp-ring 2.7s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+.cat-tile:hover .cat-anim-stamp-body,
+.cat-tile:hover .cat-anim-stamp-ring { animation-duration: 1.05s; }
+
+/* 9. Design & Web: Living modular UI layout blocks */
+@keyframes cat-ui-block {
+  0%, 100% { transform: translateY(0) scale(1); opacity: 0.88; }
+  50% { transform: translateY(-2px) scale(1.04); opacity: 1; }
+}
+
+.cat-anim-ui-1 { transform-box: fill-box; transform-origin: center; animation: cat-ui-block 2.6s ease-in-out infinite 0s; }
+.cat-anim-ui-2 { transform-box: fill-box; transform-origin: center; animation: cat-ui-block 2.6s ease-in-out infinite 0.45s; }
+.cat-anim-ui-3 { transform-box: fill-box; transform-origin: center; animation: cat-ui-block 2.6s ease-in-out infinite 0.9s; }
+
+.cat-tile:hover .cat-anim-ui-1,
+.cat-tile:hover .cat-anim-ui-2,
+.cat-tile:hover .cat-anim-ui-3 { animation-duration: 0.95s; }
+
+/* Subtle staggered tile entrance */
+@keyframes cat-tile-enter {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.cat-tile-animate-in {
+  animation: cat-tile-enter 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-anim-lamp-1,
+  .cat-anim-lamp-2,
+  .cat-anim-lamp-3,
+  .cat-anim-sheen,
+  .cat-anim-board,
+  .cat-anim-card-front,
+  .cat-anim-card-back,
+  .cat-anim-paper-feed,
+  .cat-anim-led-1,
+  .cat-anim-led-2,
+  .cat-anim-flag-wave,
+  .cat-anim-rollup,
+  .cat-anim-bag-swing,
+  .cat-anim-diamond,
+  .cat-anim-gift-lid,
+  .cat-anim-plaque-front,
+  .cat-anim-laser-1,
+  .cat-anim-laser-2,
+  .cat-anim-laser-3,
+  .cat-anim-stamp-body,
+  .cat-anim-stamp-ring,
+  .cat-anim-ui-1,
+  .cat-anim-ui-2,
+  .cat-anim-ui-3,
+  .cat-tile-animate-in {
+    animation: none !important;
+  }
+  .cat-tile:hover {
+    transform: none;
+  }
+}
+

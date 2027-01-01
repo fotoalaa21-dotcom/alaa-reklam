@@ -52,7 +52,7 @@ jobs:
       - name: ☁️ Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: 🚀 Deploy Service with Release Version Tag
+      - name: 🚀 Deploy Service with Release Version Tag & Safe Scaling Limits
         id: deploy
         env:
           RELEASE_TAG: ${{ github.event.inputs.release_version || github.ref_name }}
@@ -62,10 +62,18 @@ jobs:
             --region "${{ secrets.CLOUD_RUN_REGION || 'europe-west2' }}" \
             --project "${{ secrets.GCP_PROJECT_ID }}" \
             --set-env-vars "NODE_ENV=production,RELEASE_VERSION=${RELEASE_TAG}" \
+            --min-instances "${{ vars.CLOUD_RUN_MIN_INSTANCES || '1' }}" \
+            --max-instances "${{ vars.CLOUD_RUN_MAX_INSTANCES || '5' }}" \
+            --concurrency "${{ vars.CLOUD_RUN_CONCURRENCY || '80' }}" \
+            --memory "${{ vars.CLOUD_RUN_MEMORY || '512Mi' }}" \
+            --cpu "${{ vars.CLOUD_RUN_CPU || '1' }}" \
+            --timeout "60" \
             --allow-unauthenticated
 
-      - name: 🩺 Post-Deploy Health Verification
+      - name: 🩺 Post-Deploy Liveness & Readiness Verification
         if: ${{ secrets.PRODUCTION_SITE_URL != '' }}
         run: |
+          curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/healthz"
+          curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/readyz"
           curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/api/health"
-          echo "✅ Post-deploy health check succeeded."
+          echo "✅ Post-deploy liveness & readiness checks succeeded."

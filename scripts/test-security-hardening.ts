@@ -602,9 +602,10 @@ runTest('Phase 1.4 (Loyalty Points Lifecycle): Awards ONLY on paid, deducts once
 
   const serverSrc = readAllServerSources();
   assert.equal(
-    serverSrc.includes('if (ptsUsedForOrder > 0)') && serverSrc.includes('Refusing fallback for order'),
+    serverSrc.includes('ORDER_TRANSACTION_ABORTED') &&
+      (serverSrc.includes('Refusing fallback for order') || serverSrc.includes('Refusing non-atomic fallback for order')),
     true,
-    'create-order must fail closed when redeemed loyalty points cannot be atomically deducted'
+    'create-order must fail closed when the order transaction cannot commit atomically'
   );
   assert.equal(
     serverSrc.includes('await awardOrderLoyaltyPointsOnce(orderId);') &&

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Coupon, Lang, Product } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { getProductDefaultImage } from '../utils/productImageHelper';
+import { Button } from './ui';
 
 interface CouponsPageProps {
   lang: Lang;
@@ -75,7 +76,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
     <div className="container mx-auto px-3 md:px-6 py-6 md:py-10 max-w-7xl font-sans text-start animate-fade-in">
       
       {/* 1. Header Banner & Wallet Title */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-orange-950 rounded-3xl p-6 md:p-8 text-white shadow-xl relative overflow-hidden mb-8 border border-slate-800">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-orange-950 rounded-2xl p-6 md:p-8 text-white shadow-sm relative overflow-hidden mb-8 border border-slate-800">
         <div className="absolute top-0 left-0 w-64 h-64 bg-orange-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="absolute bottom-0 right-0 w-64 h-64 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -85,7 +86,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
               <i className="fas fa-ticket-alt text-xs"></i>
               <span>{isAr ? 'محفظة العروض والكوبونات الذكية' : 'Akıllı Kupon & Fırsat Cüzdanı'}</span>
             </div>
-            <h1 className="text-2xl md:text-3xl font-black text-white flex items-center gap-2">
+            <h1 className="text-2xl md:text-3xl font-extrabold text-white flex items-center gap-2">
               <span>{isAr ? 'كوبوناتي' : 'Kuponlarım'}</span>
               <span className="text-orange-400 text-lg">🎟️</span>
             </h1>
@@ -96,23 +97,24 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
             </p>
           </div>
 
-          {/* Add Coupon Input Bar */}
+          {/* Add Coupon Input Bar — Equal h-11 input & button */}
           <div className="bg-white/10 backdrop-blur-md p-3 rounded-2xl border border-white/15 w-full md:w-auto md:min-w-[340px]">
-            <form onSubmit={handleAddCode} className="flex gap-2">
+            <form onSubmit={handleAddCode} className="flex items-stretch gap-2">
               <input
                 type="text"
                 placeholder={isAr ? 'أدخل كود الكوبون هنا...' : 'Kupon kodunu girin...'}
                 value={inputCode}
                 onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-                className="bg-white/10 text-white placeholder-slate-400 text-xs font-mono font-black uppercase px-3 py-2.5 rounded-xl border border-white/20 focus:outline-none focus:ring-2 focus:ring-orange-500 flex-1 min-w-0"
+                className="h-11 bg-white/10 text-white placeholder-slate-400 text-xs font-mono font-bold uppercase px-3.5 rounded-xl border border-white/20 focus:outline-none focus:ring-2 focus:ring-orange-500 flex-1 min-w-0"
               />
-              <button
+              <Button
                 type="submit"
-                className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2.5 rounded-xl text-xs font-black transition shrink-0 shadow-md cursor-pointer flex items-center gap-1.5"
+                size="md"
+                variant="default"
               >
-                <i className="fas fa-plus"></i>
+                <i className="fas fa-plus text-xs"></i>
                 <span>{isAr ? 'إضافة' : 'Ekle'}</span>
-              </button>
+              </Button>
             </form>
             {inputMessage && (
               <p className={`text-[11px] font-bold mt-2 ${inputMessage.type === 'success' ? 'text-emerald-400' : 'text-red-400'}`}>
@@ -123,20 +125,20 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
         </div>
       </div>
 
-      {/* 2. Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-6 no-scrollbar border-b border-slate-200">
+      {/* 2. Filter Tabs — Uniform h-10 rounded-xl */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-6 no-scrollbar border-b border-zinc-200">
         <button
           type="button"
           onClick={() => setActiveTab('all')}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          className={`h-10 px-4 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer inline-flex items-center gap-2 shrink-0 ${
             activeTab === 'all'
-              ? 'bg-slate-900 text-white shadow-md'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'bg-zinc-900 text-white shadow-2xs'
+              : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
           }`}
         >
-          <i className="fas fa-tags text-xs"></i>
+          <i className="fas fa-tags text-xs shrink-0"></i>
           <span>{isAr ? 'جميع الكوبونات' : 'Tüm Kuponlar'}</span>
-          <span className="bg-orange-500 text-white text-[10px] px-1.5 py-0.2 rounded-full">
+          <span className="bg-orange-500 text-white text-[10px] px-1.5 py-0.5 rounded-full tabular-nums">
             {coupons.filter(c => c.isActive && (!c.expiryDate || new Date(c.expiryDate) >= new Date())).length}
           </span>
         </button>
@@ -144,15 +146,15 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('group')}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          className={`h-10 px-4 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer inline-flex items-center gap-2 shrink-0 ${
             activeTab === 'group'
-              ? 'bg-orange-600 text-white shadow-md'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'bg-orange-600 text-white shadow-2xs'
+              : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
           }`}
         >
-          <i className="fas fa-boxes text-xs"></i>
+          <i className="fas fa-boxes text-xs shrink-0"></i>
           <span>{isAr ? 'خصومات المجموعات والمنتجات' : 'Grup ve Ürün İndirimleri'}</span>
-          <span className="bg-orange-100 text-orange-800 text-[10px] px-1.5 py-0.2 rounded-full font-bold">
+          <span className="bg-orange-100 text-orange-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums">
             {coupons.filter(c => c.scope === 'product_group' && c.isActive).length}
           </span>
         </button>
@@ -160,26 +162,26 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('general')}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          className={`h-10 px-4 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer inline-flex items-center gap-2 shrink-0 ${
             activeTab === 'general'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'bg-blue-600 text-white shadow-2xs'
+              : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
           }`}
         >
-          <i className="fas fa-percent text-xs"></i>
+          <i className="fas fa-percent text-xs shrink-0"></i>
           <span>{isAr ? 'كوبونات عامة' : 'Genel Kuponlar'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('expired')}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+          className={`h-10 px-4 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer inline-flex items-center gap-2 shrink-0 ${
             activeTab === 'expired'
-              ? 'bg-slate-600 text-white shadow-md'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
+              ? 'bg-zinc-600 text-white shadow-2xs'
+              : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-500'
           }`}
         >
-          <i className="fas fa-history text-xs"></i>
+          <i className="fas fa-history text-xs shrink-0"></i>
           <span>{isAr ? 'الكوبونات المنتهية' : 'Süresi Dolanlar'}</span>
         </button>
       </div>
@@ -214,8 +216,8 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
             return (
               <div
                 key={coupon.id}
-                className={`relative rounded-3xl bg-white border-2 border-slate-200 shadow-xs hover:border-amber-400 hover:shadow-md transition-all duration-300 overflow-hidden flex flex-col justify-between p-5 ${
-                  isExpired ? 'opacity-60 grayscale bg-slate-50' : ''
+                className={`relative rounded-2xl bg-white border border-zinc-200 shadow-2xs hover:border-amber-400 hover:shadow-sm transition-all duration-200 overflow-hidden flex flex-col justify-between p-5 ${
+                  isExpired ? 'opacity-60 grayscale bg-zinc-50' : ''
                 }`}
               >
                 {/* Top Badge & Code Header */}
@@ -296,28 +298,31 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                   )}
                 </div>
 
-                {/* Action Buttons */}
-                <div className="flex items-center gap-2 pt-2">
+                {/* Action Buttons — Equal-height sibling pair */}
+                <div className="flex items-stretch gap-2 pt-2">
                   {onApplyCouponToCart && (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="default"
                       onClick={() => onApplyCouponToCart(coupon)}
-                      className="flex-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs py-2.5 px-3 rounded-xl transition cursor-pointer shadow-xs active:scale-95 flex items-center justify-center gap-1.5"
+                      className="flex-1 bg-amber-500 hover:bg-amber-600 border-amber-500 text-slate-950"
                     >
-                      <i className="fas fa-check-circle"></i>
+                      <i className="fas fa-check-circle text-xs"></i>
                       <span>{isAr ? 'تطبيق الكوبون' : 'Kuponu Uygula'}</span>
-                    </button>
+                    </Button>
                   )}
 
                   {onNavigateToShop && (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="dark"
                       onClick={() => onNavigateToShop(coupon)}
-                      className="bg-slate-900 hover:bg-slate-800 text-white font-black text-xs py-2.5 px-3 rounded-xl transition cursor-pointer active:scale-95 flex items-center justify-center gap-1.5"
                     >
-                      <i className="fas fa-shopping-basket text-[11px]"></i>
+                      <i className="fas fa-shopping-basket text-xs"></i>
                       <span>{isAr ? 'تصفح العرض' : 'Ürünleri Gör'}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

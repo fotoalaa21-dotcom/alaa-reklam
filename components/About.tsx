@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lang } from '../types';
 import SEOHelmet from './SEOHelmet';
+import { Button } from './ui';
 const aboutPrintingPressImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/about_printing_press_1796294382271.jpg';
 const aboutLaserWorkshopImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/about_laser_workshop_1796294371722.jpg';
 
@@ -202,13 +203,15 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
             </p>
           </div>
 
-          <button
+          <Button
             type="button"
+            size="lg"
+            variant="default"
             onClick={handleContactClick}
-            className="bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm px-6 py-3.5 rounded-xl transition cursor-pointer shrink-0"
+            className="w-full md:w-auto"
           >
             {pick('تواصل مع فريق المبيعات', 'Satış Ekibiyle İletişime Geç', 'Contact Sales Team')}
-          </button>
+          </Button>
         </div>
 
       </div>

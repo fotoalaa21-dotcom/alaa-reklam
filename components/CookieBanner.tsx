@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang } from '../types';
+import { Button } from './ui';
 
 interface CookiePreferences {
   essential: boolean;
@@ -134,85 +135,72 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
 
   return (
     <>
-      {/* Standard Cookie Banner */}
+      {/* Slim Compact Bottom Cookie Consent Bar */}
       {showBanner && !showSettingsModal && (
-        <div className="fixed bottom-20 sm:bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-40 max-w-lg bg-white/95 backdrop-blur-md text-slate-800 rounded-2xl p-5 shadow-2xl border border-orange-200/90 animate-slideUp font-sans">
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 border border-orange-200 flex items-center justify-center text-lg shrink-0">
-                <i className="fas fa-cookie-bite"></i>
-              </div>
-              <div className="text-start">
-                <h4 className="text-sm font-black text-slate-800">
-                  {pick('إعدادات ملفات الكوكيز والخصوصية', 'Gizlilik ve Çerez Tercihleriniz', 'Privacy & Cookie Preferences')}
-                </h4>
-                <p className="text-[10px] text-slate-500 mt-0.5">
-                  {pick('نحن نحترم رغباتك وحقوقك في حماية البيانات', 'Veri gizliliğinize ve tercihlerinize saygı duyuyoruz', 'We respect your privacy and data protection rights')}
-                </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed text-start">
+        <div
+          role="region"
+          aria-label={pick('إعدادات ملفات الكوكيز والخصوصية', 'Gizlilik ve Çerez Tercihleriniz', 'Privacy & Cookie Preferences')}
+          className="fixed inset-x-3 sm:inset-x-5 bottom-[70px] md:bottom-3 z-[10010] max-w-[1680px] mx-auto bg-zinc-950 text-zinc-100 border border-zinc-800 rounded-xl shadow-[0_10px_28px_rgba(9,9,11,0.32)] animate-slideUp font-sans"
+        >
+          <div className="px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
+            <p className="text-xs text-zinc-200 leading-snug text-start min-w-0">
               {lang === 'ar' ? (
                 <>
-                  نحن نستخدم ملفات تعريف الارتباط لتوفير مميزات أساسية للأمان وإتمام المعاملات وحفظ سلتك وتخصيص تجربتك التصفحية. يمكنك الاطلاع على{' '}
-                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                  نستخدم ملفات تعريف الارتباط الأساسية لتحسين تجربتك وحفظ سلتك.{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-zinc-300 underline underline-offset-2 hover:text-orange-400 font-semibold cursor-pointer">
                     سياسة الكوكيز
-                  </button>{' '}
-                  و{' '}
-                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
-                    سياسة الخصوصية
-                  </button>{' '}
-                  أو التحكم في تفضيلاتك أدناه.
+                  </button>
+                  {' · '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-zinc-300 underline underline-offset-2 hover:text-orange-400 font-semibold cursor-pointer">
+                    الخصوصية
+                  </button>
                 </>
               ) : lang === 'en' ? (
                 <>
-                  We use cookies to provide essential security, cart persistence, checkout functionality, and a personalized shopping experience. Review our{' '}
-                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                  We use essential cookies to keep your cart and improve your experience.{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-zinc-300 underline underline-offset-2 hover:text-orange-400 font-semibold cursor-pointer">
                     Cookie Policy
-                  </button>{' '}
-                  and{' '}
-                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
-                    Privacy Policy
-                  </button>{' '}
-                  or manage your preferences below.
+                  </button>
+                  {' · '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-zinc-300 underline underline-offset-2 hover:text-orange-400 font-semibold cursor-pointer">
+                    Privacy
+                  </button>
                 </>
               ) : (
                 <>
-                  Web sitemizde güvenli ödeme, sepet koruma ve kişiselleştirilmiş deneyim için çerezler kullanmaktayız.{' '}
-                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
-                    Çerez Politikamızı
-                  </button>{' '}
-                  ve{' '}
-                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
-                    Gizlilik Politikamızı
-                  </button>{' '}
-                  inceleyebilir veya tercihlerinizi özelleştirebilirsiniz.
+                  Sepetinizi korumak ve deneyiminizi iyileştirmek için zorunlu çerezler kullanıyoruz.{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-zinc-300 underline underline-offset-2 hover:text-orange-400 font-semibold cursor-pointer">
+                    Çerez Politikası
+                  </button>
+                  {' · '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-zinc-300 underline underline-offset-2 hover:text-orange-400 font-semibold cursor-pointer">
+                    Gizlilik
+                  </button>
                 </>
               )}
             </p>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(true)}
-                className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
+                className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-zinc-400 hover:text-white hover:bg-zinc-800/80 transition cursor-pointer whitespace-nowrap"
               >
-                {pick('تخصيص الإعدادات', 'Tercihleri Özelleştir', 'Customize Settings')}
+                {pick('تخصيص', 'Ayarlar', 'Settings')}
               </button>
               <button
                 type="button"
                 onClick={handleRejectAllNonEssential}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
+                className="h-8 px-3.5 rounded-lg border border-zinc-700 bg-transparent hover:bg-zinc-800 text-zinc-100 text-xs font-bold transition cursor-pointer whitespace-nowrap"
               >
-                {pick('رفض غير الضروري', 'Zorunlu Olmayanları Reddet', 'Reject Non-Essential')}
+                {pick('رفض', 'Reddet', 'Reject')}
               </button>
               <button
                 type="button"
                 onClick={handleAcceptAll}
-                className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2 px-5 rounded-xl transition shadow-sm shadow-orange-600/20 cursor-pointer active:scale-95 shrink-0"
+                className="h-8 px-4 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold transition cursor-pointer whitespace-nowrap"
               >
-                {pick('قبول الكل', 'Hepsini Kabul Et', 'Accept All')}
+                {pick('قبول', 'Kabul Et', 'Accept')}
               </button>
             </div>
           </div>
@@ -227,12 +215,12 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
           aria-label={pick('مركز تفضيلات ملفات الكوكيز والخصوصية', 'Çerez ve Gizlilik Tercihleri Merkezi', 'Cookie & Privacy Preference Center')}
           className="fixed inset-0 z-[999999] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans"
         >
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col text-start">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col text-start">
             
             {/* Modal Header */}
             <div className="bg-orange-50/90 px-6 py-5 text-slate-800 flex justify-between items-center shrink-0 border-b border-orange-200/80">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white border border-orange-200 flex items-center justify-center text-orange-600 shadow-2xs">
+                <div className="w-10 h-10 rounded-xl bg-white border border-orange-200 flex items-center justify-center text-orange-600 shadow-2xs shrink-0">
                   <i className="fas fa-cookie-bite text-lg"></i>
                 </div>
                 <div>
@@ -244,13 +232,15 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                   </p>
                 </div>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="icon-sm"
                 onClick={() => setShowSettingsModal(false)}
-                className="w-8 h-8 rounded-full bg-white hover:bg-orange-100 border border-orange-200 flex items-center justify-center text-slate-600 cursor-pointer"
+                aria-label={pick('إغلاق', 'Kapat', 'Close')}
               >
                 <i className="fas fa-times text-xs"></i>
-              </button>
+              </Button>
             </div>
 
             {/* Modal Body */}
@@ -365,30 +355,33 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
             </div>
 
             {/* Modal Footer */}
-            <div className="bg-slate-50 px-6 py-4 border-t border-slate-200 flex justify-between items-center gap-3 shrink-0">
-              <button
+            <div className="bg-slate-50 px-6 py-4 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2 shrink-0">
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleRejectAllNonEssential}
-                className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
               >
                 {pick('رفض الكل', 'Hepsini Reddet', 'Reject All')}
-              </button>
+              </Button>
               
-              <div className="flex gap-2">
-                <button
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
                   type="button"
+                  variant="soft"
+                  size="sm"
                   onClick={handleSaveCustomSettings}
-                  className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
                 >
                   {pick('حفظ الخيارات التفضيلية', 'Tercihleri Kaydet', 'Save Preferences')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="default"
+                  size="sm"
                   onClick={handleAcceptAll}
-                  className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2.5 px-5 rounded-xl transition shadow-md shadow-orange-600/15 cursor-pointer"
                 >
                   {pick('قبول الكل', 'Tümünü Kabul Et', 'Accept All')}
-                </button>
+                </Button>
               </div>
             </div>
 

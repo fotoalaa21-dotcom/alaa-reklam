@@ -5,6 +5,7 @@ import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudin
 import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
 import { getPortfolioImageTransformStyle } from '../utils/portfolioImageTransform';
 import SEOHelmet from './SEOHelmet';
+import { Button, Input } from './ui';
 
 interface PortfolioGalleryProps {
   lang: Lang;
@@ -138,14 +139,16 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
       <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
         {/* Top Back Navigation */}
         <div className="mb-6 flex items-center justify-between">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => (setPage ? setPage('home') : (window.location.hash = '#/'))}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 hover:border-zinc-950 text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap"
+            className="hover:bg-zinc-950 hover:text-white hover:border-zinc-950"
           >
-            <i className={`fas ${isAr ? 'fa-arrow-right' : 'fa-arrow-left'} text-[11px]`}></i>
+            <i className={`fas ${isAr ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs shrink-0`}></i>
             <span>{pick('العودة للرئيسية', 'Ana Sayfaya Dön', 'Back to Home')}</span>
-          </button>
+          </Button>
 
           <span className="text-xs text-zinc-500 font-medium tabular-nums">
             {pick(
@@ -187,7 +190,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                     setSelectedCategory(cat.id);
                     setActiveModalIndex(null);
                   }}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer border ${
+                  className={`inline-flex items-center justify-center h-9 px-4 rounded-xl text-xs font-bold leading-none transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer border ${
                     isActive
                       ? 'bg-zinc-950 text-white border-zinc-950 shadow-xs'
                       : 'bg-white text-zinc-700 border-zinc-200 hover:border-orange-400 hover:text-orange-600'
@@ -201,20 +204,21 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
 
           {/* Compact Search Input */}
           <div className="relative w-full lg:w-72 shrink-0">
-            <i className="fas fa-search absolute ltr:left-3.5 rtl:right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-xs pointer-events-none"></i>
-            <input
+            <i className="fas fa-search absolute start-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-xs pointer-events-none z-10"></i>
+            <Input
               type="text"
+              controlSize="sm"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={pick('ابحث في الأعمال...', 'Projelerde ara...', 'Search projects...')}
-              className="w-full bg-white border border-zinc-200 rounded-xl py-2.5 rtl:pr-9 rtl:pl-8 ltr:pl-9 ltr:pr-8 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition"
+              className="ps-9 pe-8"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label={pick('مسح البحث', 'Aramayı temizle', 'Clear search')}
-                className="absolute ltr:right-2.5 rtl:left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-800 p-1 cursor-pointer"
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-800 p-1 cursor-pointer"
               >
                 <i className="fas fa-times text-xs"></i>
               </button>
@@ -235,7 +239,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
             ))}
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="text-center py-16 bg-white rounded-3xl border border-zinc-200 p-8 max-w-lg mx-auto">
+          <div className="text-center py-16 bg-white rounded-2xl border border-zinc-200 p-8 max-w-lg mx-auto">
             <i className="fas fa-images text-3xl text-zinc-300 mb-3 block"></i>
             <h2 className="text-lg font-bold text-zinc-900">
               {pick('لم نجد أعمالاً تطابق بحثك', 'Aramanıza uygun çalışma bulunamadı', 'No matching projects found')}
@@ -247,16 +251,18 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                 'Try another keyword or reset the category filter.'
               )}
             </p>
-            <button
+            <Button
               type="button"
+              variant="dark"
+              size="md"
               onClick={() => {
                 setSelectedCategory('all');
                 setSearchQuery('');
               }}
-              className="mt-5 px-5 py-2.5 bg-zinc-950 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              className="mt-5"
             >
               {pick('عرض جميع الأعمال', 'Tüm Çalışmaları Göster', 'Show All Projects')}
-            </button>
+            </Button>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6">
@@ -339,13 +345,15 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
               )}
             </p>
           </div>
-          <button
+          <Button
             type="button"
+            variant="default"
+            size="lg"
             onClick={handleRequestSimilar}
-            className="bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs sm:text-sm px-6 py-3.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="shrink-0"
           >
             {pick('اطلب عرض سعر واستشارة مجانية', 'Ücretsiz Teklif & Tasarım Al', 'Request Free Quote')}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -360,14 +368,16 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
             onClick={(e) => e.stopPropagation()}
           >
             {/* Close Button */}
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="icon-sm"
               onClick={() => setActiveModalIndex(null)}
               aria-label={pick('إغلاق', 'Kapat', 'Close')}
-              className="absolute top-3.5 ltr:right-3.5 rtl:left-3.5 z-20 w-9 h-9 rounded-lg bg-white/95 border border-zinc-200 text-zinc-700 hover:text-zinc-950 flex items-center justify-center shadow-sm cursor-pointer transition-colors"
+              className="absolute top-3.5 end-3.5 z-20 bg-white/95 shadow-sm"
             >
               <i className="fas fa-times text-sm"></i>
-            </button>
+            </Button>
 
             {/* Lightbox Media Preview with Prev/Next Controls */}
             <div className="relative bg-zinc-100 flex items-center justify-center max-h-[58vh] min-h-[260px] overflow-hidden">
@@ -399,7 +409,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                       setActiveModalIndex((activeModalIndex - 1 + filteredItems.length) % filteredItems.length)
                     }
                     aria-label={pick('العمل السابق', 'Önceki Proje', 'Previous Project')}
-                    className="absolute top-1/2 -translate-y-1/2 ltr:left-3 rtl:right-3 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-md flex items-center justify-center transition-colors cursor-pointer"
+                    className="absolute top-1/2 -translate-y-1/2 start-3 z-20 w-10 h-10 rounded-xl bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-md inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
                   </button>
@@ -407,7 +417,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                     type="button"
                     onClick={() => setActiveModalIndex((activeModalIndex + 1) % filteredItems.length)}
                     aria-label={pick('العمل التالي', 'Sonraki Proje', 'Next Project')}
-                    className="absolute top-1/2 -translate-y-1/2 ltr:right-3 rtl:left-3 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-md flex items-center justify-center transition-colors cursor-pointer"
+                    className="absolute top-1/2 -translate-y-1/2 end-3 z-20 w-10 h-10 rounded-xl bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-md inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
                   </button>
@@ -455,20 +465,22 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
               )}
 
               <div className="pt-4 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3">
-                <button
+                <Button
                   type="button"
+                  variant="default"
+                  size="md"
                   onClick={handleRequestSimilar}
-                  className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {pick('اطلب عمل مشابه لمشروعك', 'Benzer Proje Talep Et', 'Request Similar Project')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={() => setActiveModalIndex(null)}
-                  className="px-5 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
                 >
                   {pick('إغلاق', 'Kapat', 'Close')}
-                </button>
+                </Button>
               </div>
             </div>
           </div>

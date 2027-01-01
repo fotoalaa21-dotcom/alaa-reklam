@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { calculateBusinessDeliveryDate } from '../utils/commercialLogic';
+import { Button, Input, Select } from './ui';
 
 interface TrackingHubProps {
   lang: Lang;
@@ -337,7 +338,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
   };
 
   return (
-    <div id="tracking-shipping-hub" className="py-16 bg-slate-50 border-t border-slate-200 scroll-mt-24 select-text">
+    <div id="tracking-shipping-hub" className="py-16 bg-slate-50 border-t border-slate-200 scroll-mt-4 select-text">
       <div className="container mx-auto px-4 max-w-5xl">
         
         {/* Title and Badge */}
@@ -357,48 +358,51 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
         </div>
 
         {/* Outer Hub Card */}
-        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-lg overflow-hidden">
+        <div className="bg-white rounded-2xl border border-zinc-200/90 shadow-sm overflow-hidden">
           
           {/* Tabs Menu */}
-          <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/50">
+          <div className="grid grid-cols-3 border-b border-zinc-200 bg-zinc-50/60">
             
             {/* Tab 1: TRACK */}
             <button
+              type="button"
               onClick={() => setActiveTab('track')}
-              className={`py-4 md:py-5 flex flex-col md:flex-row items-center justify-center gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-300 ${
+              className={`h-14 md:h-15 px-2 flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-200 cursor-pointer ${
                 activeTab === 'track'
                   ? 'border-orange-600 bg-white text-orange-600 shadow-2xs'
-                  : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50'
               }`}
             >
-              <Search className="w-4.5 h-4.5" />
-              <span>{isAr ? 'تتبع الشحنة' : 'GÖNDERİ TAKİP'}</span>
+              <Search className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">{isAr ? 'تتبع الشحنة' : 'GÖNDERİ TAKİP'}</span>
             </button>
 
             {/* Tab 2: RATE & TRANSIT */}
             <button
+              type="button"
               onClick={() => setActiveTab('rate')}
-              className={`py-4 md:py-5 flex flex-col md:flex-row items-center justify-center gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-300 ${
+              className={`h-14 md:h-15 px-2 flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-200 cursor-pointer ${
                 activeTab === 'rate'
                   ? 'border-orange-600 bg-white text-orange-600 shadow-2xs'
-                  : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50'
               }`}
             >
-              <Calculator className="w-4.5 h-4.5" />
-              <span>{isAr ? 'كلفة ووقت الشحن' : 'FİYAT & SÜRE'}</span>
+              <Calculator className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">{isAr ? 'كلفة ووقت الشحن' : 'FİYAT & SÜRE'}</span>
             </button>
 
             {/* Tab 3: SHIP */}
             <button
+              type="button"
               onClick={() => setActiveTab('ship')}
-              className={`py-4 md:py-5 flex flex-col md:flex-row items-center justify-center gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-300 ${
+              className={`h-14 md:h-15 px-2 flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-200 cursor-pointer ${
                 activeTab === 'ship'
                   ? 'border-orange-600 bg-white text-orange-600 shadow-2xs'
-                  : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50'
               }`}
             >
-              <Package className="w-4.5 h-4.5" />
-              <span>{isAr ? 'شحن وتوصيل سريع' : 'HIZLI TESLİMAT'}</span>
+              <Package className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">{isAr ? 'شحن وتوصيل سريع' : 'HIZLI TESLİMAT'}</span>
             </button>
 
           </div>
@@ -442,15 +446,16 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     </div>
                   </div>
 
-                  {/* Search Form */}
-                  <form onSubmit={handleTrackSubmit} className="flex flex-col sm:flex-row gap-3">
+                  {/* Search Form — Equal-height Input & Submit Button */}
+                  <form onSubmit={handleTrackSubmit} className="flex flex-col sm:flex-row items-stretch gap-3">
                     <div className="relative flex-grow">
-                      <input
+                      <Input
                         type="text"
+                        controlSize="lg"
                         placeholder={isAr ? 'أدخل رقم التتبع أو رقم الطلب هنا...' : 'Sipariş No veya Kargo Takip No girin...'}
                         value={trackingId}
                         onChange={(e) => setTrackingId(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl px-4 py-3.5 text-slate-800 text-sm font-bold placeholder-slate-400 transition outline-none"
+                        className="font-semibold pe-10"
                       />
                       {trackingId && (
                         <button
@@ -460,16 +465,18 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                             setOrderResult(null);
                             setExternalCargo(null);
                           }}
-                          className="absolute right-3 top-3.5 p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200"
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-200/70 transition cursor-pointer"
                         >
                           <i className="fas fa-times text-xs"></i>
                         </button>
                       )}
                     </div>
-                    <button
+                    <Button
                       type="submit"
+                      size="lg"
+                      variant="default"
                       disabled={searchLoading || !trackingId.trim()}
-                      className="bg-orange-600 hover:bg-orange-700 text-white px-8 py-3.5 rounded-xl font-bold text-sm shadow-md shadow-orange-600/20 transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="sm:px-7"
                     >
                       {searchLoading ? (
                         <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
@@ -479,7 +486,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                           <ArrowRight className={`w-4 h-4 transform ${isAr ? 'rotate-180' : ''}`} />
                         </>
                       )}
-                    </button>
+                    </Button>
                   </form>
 
                   {/* Quick External and Internal Tracking Links Section */}
@@ -830,37 +837,36 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     
                     {/* Destination City */}
                     <div className="space-y-2">
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wide">
                         {isAr ? 'الولاية / المدينة المستهدفة' : 'Gideceği Şehir'}
                       </label>
-                      <select
+                      <Select
                         value={selectedCity}
                         onChange={(e) => setSelectedCity(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none transition"
                       >
                         {TURKEY_CITIES.map(city => (
                           <option key={city.id} value={city.id}>
                             {isAr ? city.nameAr : city.nameTr}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
 
                     {/* Weight approximate */}
                     <div className="space-y-2">
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wide">
                         {isAr ? `الوزن التقريبي: ${packageWeight} كجم` : `Tahmini Ağırlık: ${packageWeight} kg`}
                       </label>
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 h-11">
                         <input
                           type="range"
                           min="1"
                           max="100"
                           value={packageWeight}
                           onChange={(e) => setPackageWeight(parseInt(e.target.value, 10) || 1)}
-                          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-orange-600"
+                          className="w-full h-1.5 bg-zinc-200 rounded-lg appearance-none cursor-pointer accent-orange-600"
                         />
-                        <span className="text-xs font-black bg-orange-50 px-2.5 py-1 rounded-md text-orange-700 border border-orange-200 shrink-0">
+                        <span className="text-xs font-bold bg-orange-50 px-2.5 py-1 rounded-lg text-orange-700 border border-orange-200 shrink-0 tabular-nums">
                           {packageWeight} kg
                         </span>
                       </div>
@@ -868,29 +874,30 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
 
                     {/* Package Type */}
                     <div className="space-y-2">
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wide">
                         {isAr ? 'نوع التغليف والطرود' : 'Paket Tipi'}
                       </label>
-                      <select
+                      <Select
                         value={packageType}
                         onChange={(e) => setPackageType(e.target.value as any)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none transition"
                       >
                         <option value="box">{isAr ? 'صندوق كرتوني (Koli)' : 'Koli / Standart Kutu'}</option>
                         <option value="tube">{isAr ? 'أنبوب رول أب (Rulo Tüp)' : 'Rulo / Silindir Tüp'}</option>
                         <option value="pallet">{isAr ? 'منصة خشبية كبيرة (Palet)' : 'Büyük Palet / Sandık'}</option>
-                      </select>
+                      </Select>
                     </div>
 
                     {/* Submit calculation button */}
                     <div className="md:col-span-3">
-                      <button
+                      <Button
                         type="submit"
-                        className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 px-6 rounded-xl text-sm shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2"
+                        size="lg"
+                        variant="default"
+                        className="w-full shadow-sm"
                       >
-                        <Calculator className="w-4.5 h-4.5" />
+                        <Calculator className="w-4 h-4" />
                         <span>{isAr ? 'احسب كلفة الشحن والمدة المتوقعة' : 'Kargo Ücreti ve Süresini Hesapla'}</span>
-                      </button>
+                      </Button>
                     </div>
 
                   </form>

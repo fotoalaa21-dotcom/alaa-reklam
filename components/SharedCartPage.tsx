@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Lang, SharedCollection, CartItem } from '../types';
 import { getSharedCollectionFromFirestore } from '../firebaseService';
 import { getSafeImageSrc } from '../utils/productImageHelper';
+import { Button } from './ui';
 
 interface SharedCartPageProps {
   lang: Lang;
@@ -139,7 +140,10 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
       
       {/* Toast Notification */}
       {addedToast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-emerald-600 text-white font-black text-xs px-6 py-3 rounded-2xl shadow-2xl z-[6000] flex items-center gap-2 animate-bounce">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 bg-emerald-600 text-white font-black text-xs px-6 py-3 rounded-2xl shadow-2xl z-[6000] flex items-center gap-2 animate-bounce"
+          style={{ top: '16px' }}
+        >
           <i className="fas fa-check-circle text-base"></i>
           <span>{isAr ? 'تمت إضافة جميع منتجات المجموعة إلى سلتك بنجاح!' : 'Tüm koleksiyon ürünleri sepetinize eklendi!'}</span>
         </div>
@@ -180,7 +184,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
       </div>
 
       {/* Main Content Area */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-4 sm:p-6 space-y-4 mb-6">
+      <div className="bg-white rounded-2xl border border-zinc-200/90 shadow-2xs p-4 sm:p-6 space-y-4 mb-6">
         
         <h2 className="text-xs font-black uppercase text-slate-400 tracking-wider flex items-center gap-2 border-b border-slate-100 pb-2">
           <i className="fas fa-list-ul text-orange-500"></i>
@@ -230,14 +234,16 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
+              size="icon"
+              variant="dark"
               onClick={() => setPage('contact')}
-              className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center text-base hover:bg-blue-700 transition cursor-pointer shadow-xs"
+              className="bg-blue-600 hover:bg-blue-700 border-blue-600"
               title={isAr ? 'استفسار والدعم المباشر' : 'Canlı Destek'}
             >
-              <i className="fas fa-headset"></i>
-            </button>
+              <i className="fas fa-headset text-sm"></i>
+            </Button>
           </div>
         </div>
 
@@ -245,16 +251,16 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
 
       {/* Main Call to Action: Add All to My Cart */}
       <div className="space-y-3">
-        <button
+        <Button
           type="button"
+          size="lg"
+          variant="default"
           onClick={handleAddAllToCart}
-          className="w-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-black text-sm py-4 px-6 rounded-2xl shadow-xl shadow-orange-500/20 flex items-center justify-center gap-3 transition cursor-pointer active:scale-98"
+          className="w-full shadow-md"
         >
-          <div className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center text-xs">
-            <i className="fas fa-cart-plus"></i>
-          </div>
-          <span>{isAr ? 'إضافة هذه المجموعة بالكامل إلى سلتي 🛒' : 'Bu Koleksiyonu Sepetime Ekle 🛒'}</span>
-        </button>
+          <i className="fas fa-cart-plus text-sm"></i>
+          <span>{isAr ? 'إضافة هذه المجموعة بالكامل إلى سلتي' : 'Bu Koleksiyonu Sepetime Ekle'}</span>
+        </Button>
 
         <p className="text-[11px] text-slate-400 text-center font-medium">
           {isAr 

@@ -411,11 +411,17 @@ export const AIChat: React.FC<AIChatProps> = ({
   };
 
   return (
-    <div className="container mx-auto px-2 sm:px-4 py-4 md:py-8 max-w-4xl h-[calc(100vh-140px)] flex flex-col animate-fade-in font-sans">
+    <div
+      className="container mx-auto px-2 sm:px-4 py-4 md:py-6 max-w-4xl min-h-[480px] flex flex-col animate-fade-in font-sans"
+      style={{ height: 'calc(100dvh - var(--header-height, 148px) - 24px)' }}
+    >
       
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-orange-500/40 text-xs font-extrabold flex items-center gap-2.5 animate-slide-up">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-[10000] bg-slate-900/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-orange-500/40 text-xs font-extrabold flex items-center gap-2.5 animate-slide-up"
+          style={{ top: '16px' }}
+        >
           <i className="fas fa-check-circle text-emerald-400 text-sm"></i>
           <span>{toastMessage}</span>
         </div>

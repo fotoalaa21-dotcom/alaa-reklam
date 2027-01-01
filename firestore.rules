@@ -563,6 +563,23 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // 31f. Subsite Health Status & Daily Stats (Super Admin read, Server Admin SDK write only)
+    match /subsite_status/{subsiteId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    match /subsite_daily_stats/{statId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // 31g. Per-Tenant Subsite Subscriptions (Server Admin SDK writes only; Super Admin read)
+    match /subsite_tenant_subscriptions/{subId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
     // 32. Default Deny-All Safety Net (covers any unreferenced/legacy/server-only collections)
     match /{document=**} {
       allow read, write: if false;

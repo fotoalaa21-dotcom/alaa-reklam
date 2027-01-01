@@ -28,6 +28,7 @@ import { getCountryByPhoneOrCode } from '../locations_data';
 import UnifiedAddressForm from './UnifiedAddressForm';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { AnimatedOrbitalLoader } from './ui/MicroIcons';
+import { Button, ButtonGroup } from './ui';
 import { getSafeImageSrc } from '../utils/productImageHelper';
 import { sanitizeErrorMessage } from '../utils/errorSanitizer';
 import { triggerActionPopup } from '../utils/actionPopup';
@@ -1475,7 +1476,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   if (!currentUser) {
     return (
       <div className="container mx-auto max-w-xl py-16 px-4 text-center font-sans">
-        <div className="bg-white rounded-3xl border border-slate-200 p-8 shadow-xl text-slate-800 space-y-5">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-xl text-slate-800 space-y-5">
           <div className="w-16 h-16 bg-amber-50 border-2 border-amber-200 text-amber-600 rounded-2xl flex items-center justify-center text-3xl mx-auto shadow-xs">
             <i className="fas fa-user-lock"></i>
           </div>
@@ -1489,22 +1490,28 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                 : 'Ziyaretçiler için site önizleme modundadır. Siparişinizin kaydedilmesi ve faturanızın oluşturulması için lütfen önce giriş yapın.'}
             </p>
           </div>
-          <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
-            <button
+          <ButtonGroup className="pt-2 justify-center flex-col sm:flex-row">
+            <Button
+              type="button"
+              variant="default"
+              size="md"
               onClick={() => setPage('profile')}
-              className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white font-black text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto"
             >
-              <i className="fas fa-sign-in-alt"></i>
-              {isAr ? 'تسجيل الدخول / حساب جديد' : 'Giriş Yap / Kaydol'}
-            </button>
-            <button
+              <i className="fas fa-sign-in-alt text-xs shrink-0"></i>
+              <span>{isAr ? 'تسجيل الدخول / حساب جديد' : 'Giriş Yap / Kaydol'}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
               onClick={() => setPage('shop')}
-              className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-5 py-3.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
+              className="w-full sm:w-auto"
             >
-              <i className="fas fa-shopping-bag"></i>
-              {isAr ? 'العودة لتصفح المنتجات' : 'Ürünleri İncelemeye Devam Et'}
-            </button>
-          </div>
+              <i className="fas fa-shopping-bag text-xs shrink-0"></i>
+              <span>{isAr ? 'العودة لتصفح المنتجات' : 'Ürünleri İncelemeye Devam Et'}</span>
+            </Button>
+          </ButtonGroup>
         </div>
       </div>
     );
@@ -1513,7 +1520,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   if (cart.length === 0) {
     return (
       <div className="container mx-auto max-w-2xl py-16 px-4 text-center font-sans">
-        <div className="w-20 h-20 bg-orange-50 text-orange-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-6">
+        <div className="w-20 h-20 bg-orange-50 text-orange-600 rounded-2xl flex items-center justify-center text-3xl mx-auto mb-6">
           <i className="fas fa-credit-card"></i>
         </div>
         <h2 className="text-xl font-bold text-slate-800 mb-2">
@@ -1524,22 +1531,28 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
             ? 'بوابة الدفع والطلب الآمن تتطلب وجود منتجات في السلة أولاً. يرجى مراجعة وتأكيد سلتك وتخصيص خياراتك ومقاساتك لتتمكن من إتمام الطلب بنجاح.' 
             : 'Güvenli ödeme sayfasına erişebilmek için sepetinizde en az bir ürün bulunmalıdır. Lütfen sepetinizdeki ürünleri onaylayarak bu adıma geçiniz.'}
         </p>
-        <div className="flex flex-col sm:flex-row gap-3 justify-center items-center">
-          <button
+        <ButtonGroup className="justify-center flex-col sm:flex-row">
+          <Button
+            type="button"
+            variant="default"
+            size="md"
             onClick={() => setPage('shop')}
-            className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full sm:w-auto"
           >
-            <i className="fas fa-shopping-bag"></i>
-            {isAr ? 'تصفح المتجر والأقسام' : 'Mağazayı ve Kategorileri İncele'}
-          </button>
-          <button
+            <i className="fas fa-shopping-bag text-xs shrink-0"></i>
+            <span>{isAr ? 'تصفح المتجر والأقسام' : 'Mağazayı ve Kategorileri İncele'}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
             onClick={() => setPage('cart-page')}
-            className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-6 py-3.5 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full sm:w-auto"
           >
-            <i className="fas fa-shopping-cart"></i>
-            {isAr ? 'عربة التسوق' : 'Alışveriş Sepetim'}
-          </button>
-        </div>
+            <i className="fas fa-shopping-cart text-xs shrink-0"></i>
+            <span>{isAr ? 'عربة التسوق' : 'Alışveriş Sepetim'}</span>
+          </Button>
+        </ButtonGroup>
       </div>
     );
   }
@@ -2231,7 +2244,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           </form>
 
           {/* RIGHT: STICKY ORDER SUMMARY (ملخص الطلب) */}
-          <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
+          <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
             
             {/* STICKY CARD */}
             <div className="bg-white rounded-2xl border border-zinc-200 p-5 space-y-4">
@@ -2422,9 +2435,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   }
                 }}
                 disabled={isProcessing || !allLegalAccepted || !hasAnyPaymentMethod}
-                className="w-full bg-orange-600 hover:bg-orange-700 active:bg-orange-800 disabled:opacity-50 disabled:bg-zinc-300 disabled:text-zinc-500 disabled:cursor-not-allowed disabled:shadow-none text-white font-black py-4 px-6 rounded-2xl flex items-center justify-center gap-2.5 shadow-lg shadow-orange-600/10 hover:scale-[1.01] transform duration-150 text-sm cursor-pointer"
+                className="w-full h-12 px-6 bg-orange-600 hover:bg-orange-700 active:bg-orange-800 disabled:opacity-50 disabled:bg-zinc-300 disabled:text-zinc-500 disabled:cursor-not-allowed disabled:shadow-none text-white font-extrabold leading-none whitespace-nowrap rounded-xl inline-flex items-center justify-center gap-2.5 shadow-lg shadow-orange-600/10 hover:scale-[1.01] transform duration-150 text-sm cursor-pointer"
               >
-                <i className="fas fa-shopping-basket text-base"></i>
+                <i className="fas fa-shopping-basket text-sm shrink-0"></i>
                 <span>
                   {isProcessing 
                     ? (isAr ? 'جاري معالجة الطلب...' : 'Sipariş İşleniyor...')

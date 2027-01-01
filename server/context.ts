@@ -58,6 +58,8 @@ export interface ServerContext {
   setFirestoreQuotaCooldownUntil: (untilMs: number) => void;
   isServerFirestoreQuotaError: (err: any) => boolean;
   activateServerFirestoreQuotaCooldown: (err: any) => void;
+  trackServerFirestoreOp?: (routeKey: string, op: "read" | "write" | "delete", count?: number) => void;
+  getServerFirestoreMeterSnapshot?: () => import("../utils/serverFirestoreMeter").ServerFirestoreMeterSnapshot;
 
   // Reliable DB & Utility Helpers
   safeAdminDb: <T>(fn: () => Promise<T>) => Promise<T | null>;
@@ -152,7 +154,15 @@ export interface ServerContext {
     plan: string,
     daysToAdd: number,
     amount?: any,
-    transactionId?: any
+    transactionId?: any,
+    dbTransaction?: any,
+    options?: {
+      ownerUid?: string;
+      source?: string;
+      matchedSubsiteId?: string;
+      subscriptionRequestId?: string;
+      approvedBy?: string;
+    }
   ) => Promise<any>;
   getServerPaymentConfig: () => Promise<ServerPaymentConfig>;
   hydrateProviderEnvSecrets: (providerName: PaymentProviderName, mode: 'sandbox' | 'live') => Promise<void>;
@@ -170,4 +180,14 @@ export interface ServerContext {
   };
   runStartupCatalogCloudinaryReconciliation: () => Promise<void>;
   getCachedSeoCatalog: () => Promise<{ products: Product[]; gscToken: string }>;
+  invalidateSeoCatalogCache?: () => void;
+  invalidateCatalogRelatedCaches?: (opts?: { resetTtlOnly?: boolean; clearAll?: boolean }) => void;
+  invalidateCachesAfterPurge?: (opts?: {
+    deleteProducts?: boolean;
+    deletePromotions?: boolean;
+    deleteReviews?: boolean;
+    deleteBundles?: boolean;
+    deletePortfolio?: boolean;
+    deleteDummyCustomers?: boolean;
+  }) => void;
 }

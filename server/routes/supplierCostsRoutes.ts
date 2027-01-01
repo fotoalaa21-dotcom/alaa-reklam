@@ -10,6 +10,7 @@ export function registerSupplierCostsRoutes(app: express.Express, ctx: ServerCon
     getFriendlyServerErrorMessage,
     isServerFirestoreQuotaError,
     activateServerFirestoreQuotaCooldown,
+    trackServerFirestoreOp,
   } = ctx;
 
   // 🔐 Authenticated Admin/Finance Supplier & Wholesale Costs Endpoint (RAM-cached 5m, 0 client quota reads)
@@ -69,6 +70,7 @@ export function registerSupplierCostsRoutes(app: express.Express, ctx: ServerCon
 
     // 1. Read products collection to recover legacy top-level & variant-level wholesale costs/suppliers
     const productsSnap = await adminDb.collection('products').get();
+    trackServerFirestoreOp?.("supplier-costs:products-all", "read", Math.max(1, productsSnap.size));
     for (const pDoc of productsSnap.docs) {
       const pData = pDoc.data() || {};
       const topExtracted = extractPrivateFinancialFields(pData);
@@ -268,6 +270,7 @@ export function registerSupplierCostsRoutes(app: express.Express, ctx: ServerCon
 
     try {
       const productsSnap = await adminDb.collection('products').select().get();
+      trackServerFirestoreOp?.("supplier-costs:migrate-products-select", "read", Math.max(1, productsSnap.size));
       const totalProducts = productsSnap.size;
 
       const migratedCosts: Record<string, Record<string, any>> = {};
@@ -284,6 +287,7 @@ export function registerSupplierCostsRoutes(app: express.Express, ctx: ServerCon
         const chunkRefs = docRefs.slice(i, i + chunkSize);
         if (chunkRefs.length === 0) continue;
         const snapshots = await adminDb.getAll(...chunkRefs);
+        trackServerFirestoreOp?.("supplier-costs:migrate-private-financials", "read", Math.max(1, snapshots.length));
 
         for (const snap of snapshots) {
           if (!snap.exists) {

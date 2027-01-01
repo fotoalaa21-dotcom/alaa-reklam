@@ -8,6 +8,7 @@ import { useCurrency } from '../CurrencyContext';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
 import { getProductName } from '../translations';
+import { Button, Select } from './ui';
 
 interface FavoritesPageProps {
   lang: Lang;
@@ -150,16 +151,19 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
     <div className="container mx-auto max-w-7xl px-3 sm:px-6 py-4 sm:py-8 font-sans text-start">
       
       {/* 1. Search Bar & Filter Controls positioned directly above products */}
-      <div className="sticky top-0 sm:top-16 z-20 space-y-3 mb-5 bg-white/95 backdrop-blur-md p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          {/* Pill Search Input */}
+      <div
+        className="sticky z-20 space-y-3 mb-5 bg-white/95 backdrop-blur-md p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm"
+        style={{ top: '12px' }}
+      >
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          {/* Search Input — Unified h-11 rounded-xl */}
           <div className="flex-1 relative">
-            <div className="w-full h-10 sm:h-11 flex items-center bg-white hover:bg-slate-50 focus-within:bg-white border border-slate-200/90 focus-within:border-amber-500 focus-within:ring-2 focus-within:ring-amber-500/20 rounded-2xl px-3.5 transition-all duration-200 shadow-2xs">
-              <i className="fas fa-search text-slate-400 text-xs shrink-0 me-2.5"></i>
+            <div className="w-full h-11 flex items-center bg-zinc-50/70 hover:bg-zinc-50 focus-within:bg-white border border-zinc-200 focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20 rounded-xl px-3.5 transition-all duration-150">
+              <i className="fas fa-search text-zinc-400 text-xs shrink-0 me-2.5"></i>
               <input 
                 type="text"
                 placeholder={isAr ? "البحث في المفضلة..." : "Favorilerimde ara..."}
-                className="w-full bg-transparent outline-none text-xs font-bold text-slate-800 placeholder-slate-400"
+                className="w-full bg-transparent outline-none text-xs sm:text-sm font-medium text-zinc-900 placeholder-zinc-400"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -167,7 +171,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="text-slate-400 hover:text-slate-600 text-xs shrink-0 px-1 cursor-pointer"
+                  className="text-zinc-400 hover:text-zinc-700 text-xs shrink-0 px-1 cursor-pointer"
                 >
                   <i className="fas fa-times"></i>
                 </button>
@@ -175,75 +179,76 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
             </div>
           </div>
 
-          {/* Quick Price Sorting Select */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <label className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
-              <i className="fas fa-sort text-slate-400 me-1"></i>
+          {/* Quick Price Sorting Select — Same h-11 height with explicit RTL/LTR chevron */}
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="text-xs font-bold text-zinc-600 whitespace-nowrap">
+              <i className="fas fa-sort text-zinc-400 me-1"></i>
               {isAr ? 'ترتيب الأسعار:' : 'Fiyat Sıralaması:'}
             </label>
-            <select
+            <Select
               value={priceSort}
               onChange={(e) => setPriceSort(e.target.value as any)}
-              className="bg-white border border-slate-200 rounded-xl py-2 px-2.5 text-xs font-bold text-slate-700 outline-none focus:border-amber-500 cursor-pointer shadow-2xs"
+              wrapperClassName="w-44 sm:w-48"
+              className="text-xs"
             >
               <option value="default">{isAr ? 'الافتراضي' : 'Varsayılan'}</option>
               <option value="asc">{isAr ? 'السعر: من الأقل للأعلى' : 'Fiyat: Artan'}</option>
               <option value="desc">{isAr ? 'السعر: من الأعلى للأقل' : 'Fiyat: Azalan'}</option>
-            </select>
+            </Select>
           </div>
         </div>
 
-        {/* Filter Chips Bar */}
+        {/* Filter Chips Bar — Uniform h-9 rounded-xl */}
         <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar text-xs">
           <button 
             type="button"
             onClick={() => setActiveFilter('all')}
-            className={`px-3.5 py-1.5 rounded-full border text-xs font-extrabold shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
+            className={`h-9 px-3.5 rounded-xl border text-xs font-bold shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeFilter === 'all' 
-                ? 'bg-slate-800 text-white border-slate-800 shadow-xs' 
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs' 
+                : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
             }`}
           >
             <span>{isAr ? 'جميع المفضلة' : 'Tümü'}</span>
-            <span className="text-[10px] opacity-80">({baseProducts.length})</span>
+            <span className="text-[11px] opacity-80 tabular-nums">({baseProducts.length})</span>
           </button>
 
           <button 
             type="button"
             onClick={() => setActiveFilter('fast')}
-            className={`px-3.5 py-1.5 rounded-full border text-xs font-extrabold shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
+            className={`h-9 px-3.5 rounded-xl border text-xs font-bold shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeFilter === 'fast' 
-                ? 'bg-orange-600 text-white border-orange-600 shadow-xs' 
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-orange-600 text-white border-orange-600 shadow-2xs' 
+                : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
             }`}
           >
-            <i className={`fas fa-bolt text-[11px] ${activeFilter === 'fast' ? 'text-white' : 'text-orange-600'}`}></i>
+            <i className={`fas fa-bolt text-[11px] shrink-0 ${activeFilter === 'fast' ? 'text-white' : 'text-orange-600'}`}></i>
             <span>{isAr ? 'منتجات مميزة' : 'Fırsat & Avantajlı'}</span>
           </button>
 
           <button 
             type="button"
             onClick={() => setActiveFilter('discounted')}
-            className={`px-3.5 py-1.5 rounded-full border text-xs font-extrabold shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
+            className={`h-9 px-3.5 rounded-xl border text-xs font-bold shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeFilter === 'discounted' 
-                ? 'bg-rose-600 text-white border-rose-600 shadow-xs' 
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-rose-600 text-white border-rose-600 shadow-2xs' 
+                : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
             }`}
           >
-            <i className={`fas fa-tag text-[10px] ${activeFilter === 'discounted' ? 'text-white' : 'text-rose-600'}`}></i>
+            <i className={`fas fa-tag text-[11px] shrink-0 ${activeFilter === 'discounted' ? 'text-white' : 'text-rose-600'}`}></i>
             <span>{isAr ? 'كوبونات وخصومات' : 'Kuponlu & İndirimli'}</span>
           </button>
 
           <button 
             type="button"
             onClick={() => setActiveFilter('freeShipping')}
-            className={`px-3.5 py-1.5 rounded-full border text-xs font-extrabold shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
+            className={`h-9 px-3.5 rounded-xl border text-xs font-bold shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeFilter === 'freeShipping' 
-                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs' 
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs' 
+                : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
             }`}
           >
-            <i className={`fas fa-truck text-[10px] ${activeFilter === 'freeShipping' ? 'text-white' : 'text-emerald-600'}`}></i>
+            <i className={`fas fa-truck text-[11px] shrink-0 ${activeFilter === 'freeShipping' ? 'text-white' : 'text-emerald-600'}`}></i>
             <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
           </button>
         </div>
@@ -287,29 +292,32 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
 
       {/* 2. Product List / Grid Rendering */}
       {favoriteProducts.length === 0 ? (
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 py-16 px-6 text-center max-w-lg mx-auto my-8 space-y-4">
-          <div className="w-20 h-20 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
+        <div className="bg-white rounded-2xl shadow-2xs border border-zinc-200/90 py-14 px-6 text-center max-w-lg mx-auto my-8 space-y-4">
+          <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center text-2xl mx-auto">
             <i className="fas fa-heart"></i>
           </div>
-          <h3 className="text-lg font-black text-slate-800">
+          <h3 className="text-lg font-extrabold text-zinc-900">
             {searchQuery 
               ? (isAr ? 'لا توجد منتجات تطابق البحث' : 'Aramanıza uygun ürün bulunamadı')
               : (isAr ? 'المس القلب' : 'Kalbe Dokunun')}
           </h3>
-          <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-md mx-auto">
+          <p className="text-xs sm:text-sm text-zinc-500 leading-relaxed max-w-md mx-auto">
             {searchQuery
               ? (isAr ? 'جرّب البحث بكلمات أخرى أو تصفح جميع الأقسام' : 'Farklı kelimelerle aramayı deneyin')
               : (isAr 
                   ? 'احتفظ بكل ما يعجبك في مكان واحد؛ وتلقَّ إشعارات عن أيّ خصومات على مفضلاتك.' 
                   : 'Beğendiğiniz tüm ürünleri tek bir yerde saklayın; favorilerinizdeki indirimlerden anında haberdar olun.')}
           </p>
-          <button 
-            onClick={() => setPage('shop')} 
-            className="mt-4 bg-brand hover:bg-orange-600 text-white font-black text-xs sm:text-sm px-8 py-3.5 rounded-2xl shadow-md transition-all duration-200 cursor-pointer inline-flex items-center gap-2"
+          <Button
+            type="button"
+            size="md"
+            variant="default"
+            onClick={() => setPage('shop')}
+            className="mt-2"
           >
             <span>{isAr ? 'متابعة التسوّق' : 'Alışverişe Devam Et'}</span>
             <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
-          </button>
+          </Button>
         </div>
       ) : (
         <>
@@ -355,7 +363,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => toggleFavorite(product.id)}
-                    className="absolute top-3 left-3 text-rose-500 hover:text-rose-600 transition cursor-pointer p-1"
+                    className="absolute top-3 end-3 text-rose-500 hover:text-rose-600 transition cursor-pointer p-1"
                     title={isAr ? 'إزالة من المفضلة' : 'Favorilerden Çıkar'}
                   >
                     <i className="fas fa-heart text-base"></i>
@@ -405,14 +413,16 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                     </div>
 
                     <div className="pt-2 flex items-center gap-2">
-                      <button
+                      <Button
                         type="button"
+                        size="sm"
+                        variant="default"
                         onClick={() => handleAddProductToCart(product)}
-                        className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs py-2 px-4 rounded-xl transition text-center cursor-pointer active:scale-95 shadow-xs inline-flex items-center justify-center gap-1.5"
+                        className="flex-1"
                       >
-                        <i className="fas fa-shopping-cart text-[11px]"></i>
+                        <i className="fas fa-shopping-cart text-xs"></i>
                         <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
-                      </button>
+                      </Button>
                     </div>
                   </div>
 

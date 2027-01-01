@@ -1404,56 +1404,7 @@ export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
     'http://localhost:3000',
     'http://localhost:5173'
   ],
-  subsites: [
-    {
-      id: 'sub_menu_qr',
-      name: 'منصة القائمة الرقمية (Alaa QR Menu SaaS)',
-      domain: 'https://menu.alaareklam.com',
-      type: 'qr_menu',
-      apiKey: '',
-      status: 'disabled',
-      allowLoginSync: true,
-      allowOrderSync: true,
-      allowStockSync: true,
-      notes: 'ربط مباشر للمطاعم والكافيهات لطلب بروشورات وقوائم طعام مطبوعة (يرجى توليد مفتاح جديد لتفعيل الربط)',
-      lastPingAt: new Date().toISOString(),
-      totalSyncedOrders: 0,
-      totalSyncedUsers: 0,
-      createdAt: '2026-08-15T10:00:00Z'
-    },
-    {
-      id: 'sub_b2b_corp',
-      name: 'بوابة الشركات والطلبات الكبرى (Alaa B2B Corporate)',
-      domain: 'https://b2b.alaareklam.com',
-      type: 'b2b_portal',
-      apiKey: '',
-      status: 'disabled',
-      allowLoginSync: true,
-      allowOrderSync: true,
-      allowStockSync: false,
-      notes: 'عروض أسعار وطلبيات الجملة للشركات والوكالات الإعلانية (يرجى توليد مفتاح جديد لتفعيل الربط)',
-      lastPingAt: new Date().toISOString(),
-      totalSyncedOrders: 0,
-      totalSyncedUsers: 0,
-      createdAt: '2026-08-20T12:00:00Z'
-    },
-    {
-      id: 'sub_ist_branch',
-      name: 'متجر فرع إسطنبول السريع (Istanbul Express Branch)',
-      domain: 'https://istanbul.alaareklam.com',
-      type: 'sub_store',
-      apiKey: '',
-      status: 'disabled',
-      allowLoginSync: true,
-      allowOrderSync: true,
-      allowStockSync: true,
-      notes: 'توجيه طلبات اللوحات والطباعة لمصنع مرسين المركزي مع توزيع إسطنبول (يرجى توليد مفتاح جديد لتفعيل الربط)',
-      lastPingAt: new Date().toISOString(),
-      totalSyncedOrders: 0,
-      totalSyncedUsers: 0,
-      createdAt: '2026-09-01T08:30:00Z'
-    }
-  ],
+  subsites: [],
   webhookEndpoint: '/api/subsites/sync-order',
   tokenExpiryHours: 24,
   keyLastRotatedAt: new Date().toISOString()

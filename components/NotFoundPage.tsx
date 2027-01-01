@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Home, Store, Headphones } from 'lucide-react';
 import { Lang } from '../types';
 import { logSystemErrorToFirestore } from '../firebaseService';
+import { Button, ButtonGroup, Input } from './ui';
 
 export interface NotFoundPageProps {
   lang: Lang;
@@ -37,25 +38,25 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ lang, setPage, onSea
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-gradient-to-b from-slate-50 via-white to-orange-50/20 text-slate-800">
-      <div className="max-w-xl w-full text-center space-y-8 bg-white border border-slate-200/90 rounded-3xl p-8 sm:p-12 shadow-xl shadow-slate-200/50 relative overflow-hidden">
+    <div className="flex-1 min-h-[calc(100dvh-var(--header-height,148px))] flex items-center justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-8 bg-gradient-to-b from-slate-50 via-white to-orange-50/20 text-slate-800">
+      <div className="max-w-2xl w-full text-center space-y-5 bg-white border border-zinc-200/90 rounded-2xl p-5 sm:p-8 shadow-sm relative overflow-hidden">
         {/* Background Subtle Accent Pattern */}
         <div className="absolute -top-24 -right-24 w-48 h-48 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-48 h-48 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* 404 Visual Icon Badge */}
         <div className="relative inline-block">
-          <div className="text-7xl sm:text-8xl font-black font-mono tracking-tighter text-transparent bg-clip-text bg-gradient-to-r from-orange-600 via-amber-500 to-orange-500 select-none">
+          <div className="text-6xl sm:text-7xl font-black font-mono tracking-tighter text-transparent bg-clip-text bg-gradient-to-r from-orange-600 via-amber-500 to-orange-500 select-none leading-none">
             404
           </div>
-          <div className="absolute -bottom-2 right-1/2 translate-x-1/2 bg-slate-900 text-white text-[11px] font-black uppercase px-3 py-0.5 rounded-full border border-slate-700 shadow-sm whitespace-nowrap">
+          <div className="mt-1 inline-block bg-slate-900 text-white text-[11px] font-black uppercase px-3 py-0.5 rounded-full border border-slate-700 shadow-sm whitespace-nowrap">
             {pick('الصفحة غير موجودة', 'Sayfa Bulunamadı', 'Page Not Found')}
           </div>
         </div>
 
         {/* Text Content */}
-        <div className="space-y-3 pt-2">
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+        <div className="space-y-2 pt-1">
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
             {pick('عذراً، لم نتمكن من العثور على الصفحة', 'Aradığınız Sayfayı Bulamadık', "Sorry, We Couldn't Find That Page")}
           </h1>
           <p className="text-slate-600 text-sm sm:text-base leading-relaxed max-w-md mx-auto">
@@ -69,48 +70,60 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ lang, setPage, onSea
 
         {/* In-page Quick Search Form */}
         <form onSubmit={handleSearchSubmit} className="max-w-md mx-auto relative flex items-center">
-          <input
+          <Input
             type="text"
+            controlSize="lg"
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
             placeholder={pick('ابحث عن كروت، بروشورات، لوحات...', 'Ürün, kartvizit, tabela ara...', 'Search cards, brochures, signage...')}
-            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white text-xs sm:text-sm font-medium py-3.5 pe-11 ps-24 rounded-2xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-start"
+            className="ps-4 pe-24"
           />
-          <button
+          <Button
             type="submit"
-            className="absolute left-1.5 bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-xs font-black px-4 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+            size="sm"
+            variant="default"
+            className="absolute end-1.5 top-1/2 -translate-y-1/2"
           >
-            <Search className="w-3.5 h-3.5" />
+            <Search className="w-4 h-4" />
             <span>{pick('بحث', 'Ara', 'Search')}</span>
-          </button>
+          </Button>
         </form>
 
-        {/* Quick Nav Action Links */}
-        <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-          <button
+        {/* Quick Nav Action Links — Uniform height, radius, font weight & aligned icons */}
+        <ButtonGroup className="pt-1">
+          <Button
+            type="button"
+            size="md"
+            variant="dark"
             onClick={() => setPage('home')}
-            className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full sm:w-auto"
           >
             <Home className="w-4 h-4 text-orange-400" />
             <span>{pick('العودة للصفحة الرئيسية', 'Ana Sayfaya Dön', 'Back to Home')}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            size="md"
+            variant="soft"
             onClick={() => setPage('shop')}
-            className="w-full sm:w-auto bg-orange-50 hover:bg-orange-100 text-orange-600 hover:text-orange-700 font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl border border-orange-200 transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full sm:w-auto"
           >
             <Store className="w-4 h-4" />
             <span>{pick('تصفح المتجر والمطبوعات', 'Ürün Kataloğu', 'Browse Catalog')}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            size="md"
+            variant="secondary"
             onClick={() => setPage('contact')}
-            className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm py-3.5 px-4 rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full sm:w-auto"
           >
-            <Headphones className="w-4 h-4 text-slate-500" />
+            <Headphones className="w-4 h-4 text-zinc-500" />
             <span>{pick('الدعم والمساعدة', 'Yardım', 'Support')}</span>
-          </button>
-        </div>
+          </Button>
+        </ButtonGroup>
 
         {/* Footer Support Tagline */}
         <div className="border-t border-slate-100 pt-4 text-[11px] text-slate-400 flex items-center justify-center gap-2">

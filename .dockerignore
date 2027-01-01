@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.github
+.env
+.env.*
+!.env.example
+*.log
+subsites_registry.json
+subscription_requests.json
+server_backups
+backups
+coverage
+playwright-report
+test-results

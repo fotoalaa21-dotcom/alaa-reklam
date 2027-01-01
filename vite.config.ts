@@ -1,8 +1,24 @@
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const gKey = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_PLATFORM_API_KEY || process.env.VITE_GOOGLE_MAPS_PLATFORM_API_KEY || process.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || '';
+
+function fontAwesomeFontDisplaySwap(): Plugin {
+  return {
+    name: 'fontawesome-font-display-swap',
+    enforce: 'pre',
+    transform(code, id) {
+      if (id.includes('@fortawesome/fontawesome-free') && id.endsWith('.css')) {
+        return {
+          code: code.replace(/font-display\s*:\s*block/gi, 'font-display:swap'),
+          map: null,
+        };
+      }
+      return null;
+    },
+  };
+}
 
 export default defineConfig(({ command }) => {
   return {
@@ -14,7 +30,7 @@ export default defineConfig(({ command }) => {
       hmr: false,
       ws: false as const,
     },
-    plugins: [react()],
+    plugins: [fontAwesomeFontDisplaySwap(), react()],
     esbuild: command === 'build'
       ? { drop: ['console' as const, 'debugger' as const] }
       : undefined,
@@ -32,6 +48,7 @@ export default defineConfig(({ command }) => {
     },
     optimizeDeps: {
       entries: ['index.html'],
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',
@@ -43,16 +60,36 @@ export default defineConfig(({ command }) => {
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
+        'firebase/analytics',
+        'firebase/messaging',
+        'firebase/storage',
         'motion/react',
         'lucide-react',
         'clsx',
         'tailwind-merge',
         'class-variance-authority',
+        'canvas-confetti',
+        '@vapi-ai/web',
+        '@vis.gl/react-google-maps',
+        '@met4citizen/talkinghead',
+        '@google/genai',
+        'html2canvas',
+        'jsbarcode',
+        'jspdf',
+        'qrcode',
+        'recharts',
+        'three',
+        'three/addons/controls/OrbitControls.js',
+        'three/addons/environments/RoomEnvironment.js',
+        'three/addons/loaders/GLTFLoader.js',
+        'three/addons/utils/SkeletonUtils.js',
+        'xlsx',
       ],
     },
     build: {
       target: 'es2020',
       cssCodeSplit: true,
+      reportCompressedSize: false,
       chunkSizeWarningLimit: 900,
       modulePreload: {
         resolveDependencies(_filename, deps) {

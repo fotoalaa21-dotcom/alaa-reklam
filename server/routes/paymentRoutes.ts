@@ -5,7 +5,7 @@ import crypto from "crypto";
 import type { ServerContext } from "../context";
 import { VALID_PAYMENT_STATUSES } from "../context";
 import { getPaymentProvider } from "../payments/registry";
-import type { PaymentProviderName } from "../payments/types";
+import { PaymentProviderNotConfiguredError, type PaymentProviderName } from "../payments/types";
 import { getEnabledValidBankAccounts, isWesternUnionReady } from "../../utils/paymentSecurity";
 import {
   FINANCIAL_ORDER_ROLES,
@@ -39,7 +39,16 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
     subscriptionRequestsRateLimiter,
     orderTrackRateLimiter,
     paymentStartRateLimiter,
+    createRateLimiter,
   } = ctx;
+
+  // Dedicated webhook rate limiter (exempt from globalApiRateLimiter so legitimate provider bursts aren't blocked)
+  const paymentWebhookRateLimiter = createRateLimiter({
+    bucketName: "payment_webhook",
+    windowMs: 60 * 1000,
+    max: 120,
+    message: "Too many payment webhook requests."
+  });
 
   // =========================================================================
   // 🛡️ PROVIDER-AGNOSTIC PAYMENT ARCHITECTURE (iyzico / PayTR / Stripe)
@@ -243,13 +252,19 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
         providerRef: session.providerRef
       });
     } catch (err: any) {
+      if (err instanceof PaymentProviderNotConfiguredError) {
+        return res.status(503).json({
+          error: "not_configured",
+          message: "بوابة الدفع غير مفعّلة بالكامل حالياً"
+        });
+      }
       console.error("Error in POST /api/payments/start:", err);
       return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
     }
   });
 
   // 2. POST /api/webhooks/payment/:provider — Verifies signature, checks amount & currency, enforces transactional idempotency
-  app.post("/api/webhooks/payment/:provider", async (req, res) => {
+  app.post("/api/webhooks/payment/:provider", paymentWebhookRateLimiter, async (req, res) => {
     try {
       const providerParam = String(req.params.provider || '').toLowerCase() as PaymentProviderName;
       const provider = getPaymentProvider(providerParam);
@@ -823,6 +838,9 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
   interface SubscriptionRequestRecord {
     id: string;
     restaurantId: string;
+    tenantId?: string;
+    ownerUid?: string;
+    subsiteId?: string;
     email: string;
     plan: 'monthly' | 'yearly';
     status: 'pending' | 'approved' | 'rejected';
@@ -831,6 +849,7 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
     approvedBy?: string;
     rejectedAt?: string;
     rejectedBy?: string;
+    expiresAt?: string | null;
   }
 
   const SUBSCRIPTION_REQUESTS_FILE = path.join(process.cwd(), "subscription_requests.json");
@@ -948,7 +967,10 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
     try {
       const { id } = req.params;
       const adminEmail = (req as any).user?.email || 'admin';
-      const reqId = String(id);
+      const reqId = String(id).trim();
+      if (!reqId || !isValidFirestoreDocId(reqId, 128)) {
+        return res.status(400).json({ success: false, error: "Invalid subscription request id." });
+      }
 
       let request = subscriptionRequestsMap.get(reqId);
       if (!request) {
@@ -960,46 +982,220 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
       }
 
       if (!request) {
-        return res.status(404).json({ error: "Subscription request not found." });
+        return res.status(404).json({ success: false, error: "Subscription request not found." });
       }
       if (request.status !== "pending") {
-        return res.status(400).json({ error: "Only pending requests can be approved." });
+        return res.status(400).json({ success: false, error: "Only pending requests can be approved." });
       }
 
       const restaurantId = request.restaurantId;
       const plan = request.plan;
       const days = plan === "yearly" ? 365 : 30;
       const amount = plan === "yearly" ? 5000 : 500;
+      const rawTenantId = typeof request.tenantId === "string" ? request.tenantId.trim() : "";
+      const cleanTenantId =
+        rawTenantId && rawTenantId.length <= 128 && /^[a-zA-Z0-9_.:@-]+$/.test(rawTenantId)
+          ? rawTenantId
+          : "";
 
-      request.status = 'approved';
-      request.approvedAt = new Date().toISOString();
-      request.approvedBy = adminEmail;
-      subscriptionRequestsMap.set(reqId, request);
-      saveSubscriptionRequestsToDisk();
+      // Tenant-scoped approval: NEVER renew the whole restaurant/subsite; write only to
+      // subsite_tenant_subscriptions/{subsiteId}_{tenantId} atomically with the request update.
+      if (cleanTenantId) {
+        if (!adminDb || typeof adminDb.runTransaction !== "function") {
+          return res.status(503).json({ success: false, error: "لم يتم الحفظ، أعد المحاولة" });
+        }
 
-      // Find matching subsite if exists
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const rawReqSubsiteId = typeof request.subsiteId === "string" ? request.subsiteId.trim() : "";
+        let candidateSubsiteId =
+          rawReqSubsiteId && isValidFirestoreDocId(rawReqSubsiteId, 128) ? rawReqSubsiteId : "";
+
+        type TenantApproveOutcome =
+          | { kind: "ok"; subsiteId: string; expiresAt: string; approvedAt: string }
+          | { kind: "not_found" | "not_pending" | "missing_subsite" };
+
+        let txOutcome: TenantApproveOutcome;
+        try {
+          txOutcome = await adminDb.runTransaction(async (tx): Promise<TenantApproveOutcome> => {
+            const reqRef = adminDb.collection("subscription_requests").doc(reqId);
+            const reqSnap = await tx.get(reqRef);
+            if (!reqSnap.exists) return { kind: "not_found" };
+            const liveReq = (reqSnap.data() || {}) as SubscriptionRequestRecord;
+            if (liveReq.status !== "pending") return { kind: "not_pending" };
+
+            let resolvedSubsiteId = candidateSubsiteId;
+            if (!resolvedSubsiteId && typeof liveReq.subsiteId === "string" && isValidFirestoreDocId(liveReq.subsiteId.trim(), 128)) {
+              resolvedSubsiteId = liveReq.subsiteId.trim();
+            }
+            if (!resolvedSubsiteId) {
+              const subQuery = adminDb
+                .collection("subsites_registry")
+                .where("restaurantId", "==", restaurantId)
+                .limit(1);
+              const subMatchSnap = await tx.get(subQuery);
+              if (subMatchSnap && !subMatchSnap.empty) {
+                resolvedSubsiteId = subMatchSnap.docs[0].id;
+              }
+            }
+            if (!resolvedSubsiteId) {
+              return { kind: "missing_subsite" };
+            }
+
+            const tenantSubRef = adminDb
+              .collection("subsite_tenant_subscriptions")
+              .doc(`${resolvedSubsiteId}_${cleanTenantId}`);
+            const existingSubSnap = await tx.get(tenantSubRef);
+            let baseMs = now.getTime();
+            if (existingSubSnap.exists) {
+              const existingExpires = (existingSubSnap.data() || {}).expiresAt;
+              const parsedMs = typeof existingExpires === "string" ? Date.parse(existingExpires) : NaN;
+              if (Number.isFinite(parsedMs) && parsedMs > baseMs) {
+                baseMs = parsedMs;
+              }
+            }
+            const expiresAt = new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString();
+
+            tx.set(
+              tenantSubRef,
+              {
+                subsiteId: resolvedSubsiteId,
+                tenantId: cleanTenantId,
+                restaurantId,
+                ...(liveReq.ownerUid ? { ownerUid: liveReq.ownerUid } : {}),
+                status: "approved",
+                plan,
+                expiresAt,
+                requestId: reqId,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+            tx.set(
+              reqRef,
+              {
+                status: "approved",
+                approvedAt: nowIso,
+                approvedBy: adminEmail,
+                subsiteId: resolvedSubsiteId,
+                tenantId: cleanTenantId,
+                expiresAt,
+              },
+              { merge: true }
+            );
+
+            return { kind: "ok", subsiteId: resolvedSubsiteId, expiresAt, approvedAt: nowIso };
+          });
+        } catch (txErr) {
+          console.error("Error in tenant subscription approve transaction:", txErr);
+          return res.status(503).json({ success: false, error: "لم يتم الحفظ، أعد المحاولة" });
+        }
+
+        if (txOutcome.kind !== "ok") {
+          if (txOutcome.kind === "not_found") {
+            return res.status(404).json({ success: false, error: "Subscription request not found." });
+          }
+          if (txOutcome.kind === "not_pending") {
+            return res.status(400).json({ success: false, error: "Only pending requests can be approved." });
+          }
+          return res.status(400).json({
+            success: false,
+            error: "No registered subsite found for this tenant subscription request.",
+          });
+        }
+
+        const updatedTenantReq: SubscriptionRequestRecord = {
+          ...request,
+          status: "approved",
+          subsiteId: txOutcome.subsiteId,
+          tenantId: cleanTenantId,
+          approvedAt: txOutcome.approvedAt,
+          approvedBy: adminEmail,
+          expiresAt: txOutcome.expiresAt,
+        };
+        subscriptionRequestsMap.set(reqId, updatedTenantReq);
+        saveSubscriptionRequestsToDisk();
+
+        return res.json({
+          success: true,
+          scope: "tenant",
+          subsiteId: txOutcome.subsiteId,
+          tenantId: cleanTenantId,
+          data: {
+            status: "approved",
+            plan,
+            expiresAt: txOutcome.expiresAt,
+            requestId: reqId,
+          },
+        });
+      }
+
+      // Find matching subsite if one actually exists (never fabricate a subsite record from restaurantId)
       let matchedSubsiteId = '';
       for (const [sId, sub] of ctx.subsitesMemoryMap.entries()) {
-        if (sub.restaurantId === restaurantId) {
+        if (String(sub?.restaurantId || '').trim() === restaurantId) {
           matchedSubsiteId = sId;
           break;
         }
       }
+      if (!matchedSubsiteId && adminDb) {
+        try {
+          const matchSnap = await adminDb
+            .collection("subsites_registry")
+            .where("restaurantId", "==", restaurantId)
+            .limit(1)
+            .get();
+          if (matchSnap && !matchSnap.empty) {
+            matchedSubsiteId = matchSnap.docs[0].id;
+          }
+        } catch {
+          // If Firestore is unavailable here, the atomic renewal transaction below will fail cleanly with 503
+        }
+      }
 
-      const renewResult = await ctx.renewSubscription(restaurantId, plan, days, amount, 'REQ-APP-' + reqId);
+      // Atomic renewal + marking subscription request approved (no memory/JSON mutation before commit)
+      const renewResult = await ctx.renewSubscription(
+        restaurantId,
+        plan,
+        days,
+        amount,
+        'REQ-APP-' + reqId,
+        undefined,
+        {
+          source: 'admin_subscription_request',
+          matchedSubsiteId: matchedSubsiteId || undefined,
+          subscriptionRequestId: reqId,
+          approvedBy: adminEmail,
+        }
+      );
 
-      await safeAdminDb(async () => {
-        await adminDb.collection("subscription_requests").doc(reqId).set({
-          status: 'approved',
-          approvedAt: request!.approvedAt,
-          approvedBy: adminEmail
-        }, { merge: true });
+      if (!renewResult || !renewResult.success) {
+        const statusCode = Number(renewResult?.httpStatus) || 503;
+        return res.status(statusCode).json({
+          success: false,
+          error: renewResult?.error || "لم يتم الحفظ، أعد المحاولة",
+        });
+      }
+
+      const approvedAt = renewResult.data?.lastRenewedAt || new Date().toISOString();
+      const updatedRequest: SubscriptionRequestRecord = {
+        ...request,
+        status: 'approved',
+        approvedAt,
+        approvedBy: adminEmail,
+      };
+      subscriptionRequestsMap.set(reqId, updatedRequest);
+      saveSubscriptionRequestsToDisk();
+
+      return res.json({
+        success: true,
+        duplicate: Boolean(renewResult.duplicate),
+        subsiteId: matchedSubsiteId || null,
+        data: renewResult.data,
       });
-
-      return res.json({ success: true, subsiteId: matchedSubsiteId || restaurantId, data: renewResult.data });
     } catch (err: any) {
       console.error("Error approving subscription request:", err);
-      return res.status(400).json({ error: "Failed to approve subscription request." });
+      return res.status(503).json({ success: false, error: "لم يتم الحفظ، أعد المحاولة" });
     }
   });
 
@@ -1024,6 +1220,117 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
       }
       if (request.status !== "pending") {
         return res.status(400).json({ error: "Only pending requests can be rejected." });
+      }
+
+      const rawTenantId = typeof request.tenantId === "string" ? request.tenantId.trim() : "";
+      const cleanTenantId =
+        rawTenantId && rawTenantId.length <= 128 && /^[a-zA-Z0-9_.:@-]+$/.test(rawTenantId)
+          ? rawTenantId
+          : "";
+
+      if (cleanTenantId) {
+        if (!adminDb || typeof adminDb.runTransaction !== "function") {
+          return res.status(503).json({ success: false, error: "لم يتم الحفظ، أعد المحاولة" });
+        }
+
+        const nowIso = new Date().toISOString();
+        const rawReqSubsiteId = typeof request.subsiteId === "string" ? request.subsiteId.trim() : "";
+        let candidateSubsiteId =
+          rawReqSubsiteId && isValidFirestoreDocId(rawReqSubsiteId, 128) ? rawReqSubsiteId : "";
+
+        type TenantRejectOutcome =
+          | { kind: "ok"; subsiteId: string | null; rejectedAt: string }
+          | { kind: "not_found" | "not_pending" };
+
+        let txOutcome: TenantRejectOutcome;
+        try {
+          txOutcome = await adminDb.runTransaction(async (tx): Promise<TenantRejectOutcome> => {
+            const reqRef = adminDb.collection("subscription_requests").doc(reqId);
+            const reqSnap = await tx.get(reqRef);
+            if (!reqSnap.exists) return { kind: "not_found" };
+            const liveReq = (reqSnap.data() || {}) as SubscriptionRequestRecord;
+            if (liveReq.status !== "pending") return { kind: "not_pending" };
+
+            let resolvedSubsiteId = candidateSubsiteId;
+            if (!resolvedSubsiteId && typeof liveReq.subsiteId === "string" && isValidFirestoreDocId(liveReq.subsiteId.trim(), 128)) {
+              resolvedSubsiteId = liveReq.subsiteId.trim();
+            }
+            if (!resolvedSubsiteId && liveReq.restaurantId) {
+              const subQuery = adminDb
+                .collection("subsites_registry")
+                .where("restaurantId", "==", liveReq.restaurantId)
+                .limit(1);
+              const subMatchSnap = await tx.get(subQuery);
+              if (subMatchSnap && !subMatchSnap.empty) {
+                resolvedSubsiteId = subMatchSnap.docs[0].id;
+              }
+            }
+
+            if (resolvedSubsiteId) {
+              const tenantSubRef = adminDb
+                .collection("subsite_tenant_subscriptions")
+                .doc(`${resolvedSubsiteId}_${cleanTenantId}`);
+              const existingSubSnap = await tx.get(tenantSubRef);
+              const existingExpiresAt = existingSubSnap.exists
+                ? ((existingSubSnap.data() || {}).expiresAt ?? null)
+                : null;
+              tx.set(
+                tenantSubRef,
+                {
+                  subsiteId: resolvedSubsiteId,
+                  tenantId: cleanTenantId,
+                  restaurantId: liveReq.restaurantId || request!.restaurantId,
+                  ...(liveReq.ownerUid ? { ownerUid: liveReq.ownerUid } : {}),
+                  status: "rejected",
+                  plan: liveReq.plan || request!.plan,
+                  expiresAt: existingExpiresAt,
+                  requestId: reqId,
+                  updatedAt: nowIso,
+                },
+                { merge: true }
+              );
+            }
+
+            tx.set(
+              reqRef,
+              {
+                status: "rejected",
+                rejectedAt: nowIso,
+                rejectedBy: adminEmail,
+                ...(resolvedSubsiteId ? { subsiteId: resolvedSubsiteId } : {}),
+                tenantId: cleanTenantId,
+              },
+              { merge: true }
+            );
+
+            return { kind: "ok", subsiteId: resolvedSubsiteId || null, rejectedAt: nowIso };
+          });
+        } catch (txErr) {
+          console.error("Error in tenant subscription reject transaction:", txErr);
+          return res.status(503).json({ success: false, error: "لم يتم الحفظ، أعد المحاولة" });
+        }
+
+        if (txOutcome.kind !== "ok") {
+          if (txOutcome.kind === "not_found") {
+            return res.status(404).json({ error: "Subscription request not found." });
+          }
+          return res.status(400).json({ error: "Only pending requests can be rejected." });
+        }
+
+        request.status = "rejected";
+        request.rejectedAt = txOutcome.rejectedAt;
+        request.rejectedBy = adminEmail;
+        if (txOutcome.subsiteId) request.subsiteId = txOutcome.subsiteId;
+        subscriptionRequestsMap.set(reqId, request);
+        saveSubscriptionRequestsToDisk();
+
+        return res.json({
+          success: true,
+          scope: "tenant",
+          subsiteId: txOutcome.subsiteId,
+          tenantId: cleanTenantId,
+          message: "Subscription request rejected successfully.",
+        });
       }
 
       request.status = 'rejected';

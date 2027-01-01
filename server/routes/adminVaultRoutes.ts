@@ -10,6 +10,10 @@ import {
   formatAdminPrivilegedActionTelegramMessage,
   normalizeClientIp,
 } from "../../utils/serverSecurity";
+import {
+  computeNextPacificMidnightReset,
+  getServerFirestoreMeterSnapshot,
+} from "../../utils/serverFirestoreMeter";
 
 export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContext) {
   const {
@@ -25,6 +29,7 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
     clearSecretsCache,
     requireSuperAdmin,
     sendAdminTelegramAlert,
+    trackServerFirestoreOp,
   } = ctx;
 
   // 🛡️ Helper: Decode Firestore REST API document fields into plain JS object
@@ -513,6 +518,15 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
 
       console.log(`[Admin Clean Slate] Completed purge! Total ${totalDeleted} dummy documents removed.`);
 
+      ctx.invalidateCachesAfterPurge?.({
+        deleteProducts,
+        deletePromotions,
+        deleteReviews: deleteReviewsAndCarts,
+        deleteBundles,
+        deletePortfolio,
+        deleteDummyCustomers,
+      });
+
       return res.json({
         success: true,
         message: deleteProducts
@@ -947,6 +961,8 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
         count: number;
       }> = [];
 
+      const nextQuotaReset = computeNextPacificMidnightReset();
+
       try {
         const countResults = await Promise.all(
           collectionsToMeasure.map(async (col) => {
@@ -954,12 +970,13 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
             return { ...col, count: agg.data().count || 0 };
           })
         );
+        trackServerFirestoreOp?.("admin:firestore-quota-counts", "read", collectionsToMeasure.length);
         counts.push(...countResults);
       } catch (err: any) {
         const msg = String(err?.message || '');
         if (err?.code === 8 || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota')) {
           firestoreStatus = 'quota_exceeded';
-          statusDetail = 'تم الوصول إلى الحد اليومي المجاني لـ Firestore (يتجدد تلقائياً الساعة 10:00 صباحاً بتوقيت تركيا أو يمكن الترقية إلى خطة Blaze).';
+          statusDetail = `تم الوصول إلى الحد اليومي لـ Firestore (يتجدد عند منتصف الليل بتوقيت المحيط الهادئ — ${nextQuotaReset.istanbulTimeLabel} بتوقيت تركيا حالياً، ${nextQuotaReset.pacificOffsetLabel}).`;
         } else {
           firestoreStatus = 'error';
           statusDetail = msg.slice(0, 200);
@@ -973,6 +990,9 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
       };
       try {
         const homeSnap = await safeAdminDb(() => adminDb.collection("site_config").doc("homepage").get());
+        if (homeSnap) {
+          trackServerFirestoreOp?.("admin:firestore-quota-settings-read", "read", 1);
+        }
         if (homeSnap && homeSnap.exists) {
           const saved = (homeSnap.data() as any)?.quotaControls;
           if (saved && typeof saved === 'object') {
@@ -996,6 +1016,7 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
         }
       } catch (_) {}
 
+      const databaseIsNamed = Boolean(databaseId && databaseId !== '(default)');
       const totalLogsDocs = counts
         .filter((c) => c.category === 'logs')
         .reduce((sum, c) => sum + c.count, 0);
@@ -1003,17 +1024,25 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
         .filter((c) => c.category !== 'logs')
         .reduce((sum, c) => sum + c.count, 0);
 
+      const backendMeter = typeof ctx.getServerFirestoreMeterSnapshot === 'function'
+        ? ctx.getServerFirestoreMeterSnapshot()
+        : getServerFirestoreMeterSnapshot();
+
       return res.json({
         success: true,
         firestoreStatus,
         statusDetail,
         projectId,
         databaseId,
+        databaseIsNamed,
         consoleUsageUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/usage`,
         consoleBillingUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/firestore/databases/${encodeURIComponent(databaseId)}/data?openUpgradeDialog=true`,
+        nextQuotaReset,
+        backendMeter,
         sparkLimits: {
+          editionBaseline: 'Standard',
           dailyReads: 50000,
-          dailyWrites: 40000,
+          dailyWrites: 20000,
           dailyDeletes: 20000,
           storageGiB: 1,
         },
@@ -1092,10 +1121,12 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
         // Delete in safe batches of 400 up to max 2000 per request to stay fast & responsive
         for (let round = 0; round < 5; round++) {
           const snap = await adminDb.collection(colName).limit(400).get();
+          trackServerFirestoreOp?.(`admin:cleanup-logs:${colName}`, "read", Math.max(1, snap.size));
           if (snap.empty) break;
           const batch = adminDb.batch();
           snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
           await batch.commit();
+          trackServerFirestoreOp?.(`admin:cleanup-logs:${colName}`, "delete", snap.size);
           colDeleted += snap.size;
           totalDeleted += snap.size;
           if (snap.size < 400) break;

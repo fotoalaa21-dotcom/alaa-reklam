@@ -2838,7 +2838,14 @@ async function fetchCatalogFromServerCache(forceRefresh = false): Promise<Produc
     const url = forceRefresh
       ? `/api/products/catalog?force=1&_t=${Date.now()}`
       : `/api/products/catalog?_t=${Date.now()}`;
-    const resp = await fetch(url, { method: 'GET', cache: 'no-store' });
+    const headers: Record<string, string> = {};
+    if (forceRefresh) {
+      try {
+        const idToken = await auth.currentUser?.getIdToken?.();
+        if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+      } catch {}
+    }
+    const resp = await fetch(url, { method: 'GET', cache: 'no-store', headers });
     if (!resp.ok) return [];
     const data = await resp.json().catch(() => null);
     if (data && Array.isArray(data.products) && data.products.length > 0) {

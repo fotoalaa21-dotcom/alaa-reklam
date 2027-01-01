@@ -8,6 +8,7 @@ import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHe
 import { getOptimizedImageUrl } from '../utils/cloudinary';
 import { localizeUnitNoteString } from '../utils/productSpecs';
 import { formatUnitsLtr, getProductName } from '../translations';
+import { Button } from './ui';
 const bundleSignageImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png';
 const bundlePackagingImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png';
 const bundlePrintImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
@@ -197,12 +198,13 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                 </div>
               </div>
 
-              {/* Exact Trendyol Button: عرض المجموعة • X من المنتجات > */}
-              <div className="pt-2 border-t border-slate-100">
-                <button
+              <div className="pt-2 border-t border-zinc-100">
+                <Button
                   type="button"
+                  size="sm"
+                  variant="outline"
                   onClick={() => setSelectedBundle(bundle)}
-                  className="w-full py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 hover:border-orange-500 text-slate-700 hover:text-orange-600 text-xs font-black transition duration-200 flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                  className="w-full hover:border-orange-500 hover:text-orange-600"
                 >
                   <span>
                     {isAr 
@@ -212,7 +214,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                         : `Koleksiyonu Gör • ${count} Ürün`}
                   </span>
                   <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px]`}></i>
-                </button>
+                </Button>
               </div>
             </div>
           );
@@ -221,7 +223,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
 
       {/* Modal: Curated Bundle Showcase & 1-Click Purchase */}
       {selectedBundle && bundlePricing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+        <div className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
           <div 
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-3xl max-w-2xl w-full border border-slate-200 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col text-start animate-scale-in"
@@ -355,30 +357,32 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
               </div>
             </div>
 
-            {/* Modal Footer Actions */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
-              <button
+            {/* Modal Footer Actions — Equal-height sibling pair */}
+            <div className="p-4 bg-zinc-50 border-t border-zinc-200 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+              <Button
                 type="button"
+                size="md"
+                variant="secondary"
                 onClick={() => setSelectedBundle(null)}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/80 transition cursor-pointer"
               >
                 {isAr ? 'إغلاق' : 'Kapat'}
-              </button>
+              </Button>
 
-              <button
+              <Button
                 type="button"
+                size="md"
+                variant={addedSuccessBundleId === selectedBundle.id ? 'success' : 'default'}
                 onClick={() => handleAddBundleToCart(selectedBundle)}
                 disabled={addedSuccessBundleId === selectedBundle.id}
-                className="bg-orange-600 hover:bg-orange-700 disabled:bg-emerald-600 text-white font-black text-xs px-5 py-2.5 rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer"
               >
                 {addedSuccessBundleId === selectedBundle.id ? (
                   <>
-                    <i className="fas fa-check"></i>
+                    <i className="fas fa-check text-xs"></i>
                     <span>{isAr ? 'تمت إضافة جميع منتجات الباقة للسلة!' : 'Tüm Ürünler Sepete Eklendi!'}</span>
                   </>
                 ) : (
                   <>
-                    <i className="fas fa-shopping-cart"></i>
+                    <i className="fas fa-shopping-cart text-xs"></i>
                     <span>
                       {isAr 
                         ? `إضافة الباقة بالكامل للسلة (${formatPrice(bundlePricing.discountedPrice)})`
@@ -386,7 +390,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                     </span>
                   </>
                 )}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

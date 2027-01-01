@@ -6,6 +6,10 @@ import {
   setFirestoreQuotaControlsLocal,
 } from '../firebaseService';
 import { formatNumberLatin, formatTimeLatin } from '../utils/localeFormat';
+import {
+  FirestoreReadStats,
+  subscribeFirestoreReadStats,
+} from '../utils/firestoreReadTracker';
 
 interface AdminFirestoreQuotaProps {
   lang: Lang;
@@ -20,14 +24,43 @@ interface CollectionCountRow {
   count: number;
 }
 
+interface NextQuotaResetInfo {
+  nextResetUtcIso: string;
+  pacificOffsetLabel: string;
+  istanbulDateKey: string;
+  istanbulTimeLabel: string;
+  istanbulHour: number;
+  istanbulMinute: number;
+  msUntilReset: number;
+}
+
+interface BackendMeterSnapshot {
+  scope: 'backend_instance_memory';
+  startedAt: string;
+  totalReads: number;
+  totalWrites: number;
+  totalDeletes: number;
+  routes: Array<{
+    route: string;
+    reads: number;
+    writes: number;
+    deletes: number;
+  }>;
+  note: string;
+}
+
 interface QuotaReport {
   firestoreStatus: 'healthy' | 'quota_exceeded' | 'error';
   statusDetail: string;
   projectId: string;
   databaseId: string;
+  databaseIsNamed?: boolean;
   consoleUsageUrl: string;
   consoleBillingUrl: string;
+  nextQuotaReset?: NextQuotaResetInfo;
+  backendMeter?: BackendMeterSnapshot;
   sparkLimits: {
+    editionBaseline?: string;
     dailyReads: number;
     dailyWrites: number;
     dailyDeletes: number;
@@ -46,6 +79,7 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
   const isAr = lang === 'ar';
 
   const [report, setReport] = useState<QuotaReport | null>(null);
+  const [browserStats, setBrowserStats] = useState<FirestoreReadStats | null>(null);
   const [controls, setControls] = useState<FirestoreQuotaControls>({
     logSearchesToCloud: false,
     logNonCriticalErrorsToCloud: false,
@@ -57,6 +91,10 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
   const [cleaningLogs, setCleaningLogs] = useState(false);
   const [selectedLogs, setSelectedLogs] = useState<string[]>(['system_logs', 'search_logs']);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeFirestoreReadStats((snap) => setBrowserStats(snap));
+  }, []);
 
   const getTokenHeader = async () => {
     const token = await auth.currentUser?.getIdToken();
@@ -255,25 +293,56 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
           </div>
         )}
 
-        {/* Clear KPI Summary Row */}
+        {report?.databaseIsNamed && (
+          <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs space-y-1">
+            <div className="font-bold">
+              {isAr
+                ? 'تنبيه مهم: هذه قاعدة بيانات مسمّاة (وليست قاعدة default)'
+                : 'Önemli Uyarı: Bu adlandırılmış (named) bir veritabanıdır'}
+            </div>
+            <div>
+              {isAr ? (
+                <>
+                  المعرّف: <span className="font-mono font-semibold" dir="ltr">{report.databaseId}</span>. قد لا تنطبق الحصة المجانية على القاعدة المسمّاة حسب نوع القاعدة وخطة المشروع، لذا يجب التأكد دائماً من الاستهلاك والحدود الفعلية داخل Firebase Console.
+                </>
+              ) : (
+                <>
+                  Veritabanı: <span className="font-mono font-semibold" dir="ltr">{report.databaseId}</span>. Ücretsiz kota adlandırılmış veritabanlarında geçerli olmayabilir; gerçek limitleri Firebase Console üzerinden doğrulayın.
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Clear KPI Summary Row (Standard edition reference limits + dynamic Pacific-midnight reset) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2 border-t border-slate-100">
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-            <div className="text-xs text-slate-500">{isAr ? 'الحد المجاني اليومي للقراءة' : 'Günlük Ücretsiz Okuma Limiti'}</div>
+            <div className="text-xs text-slate-500">
+              {isAr ? 'المرجع اليومي للقراءة (Standard)' : 'Günlük Okuma Referansı (Standard)'}
+            </div>
             <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {formatNumberLatin(report?.sparkLimits.dailyReads || 50000)}
+              {formatNumberLatin(report?.sparkLimits.dailyReads ?? 50000)}
             </div>
             <div className="text-[11px] text-slate-500">
-              {isAr ? 'يتجدد يومياً الساعة 10:00 ص بتوقيت تركيا' : 'Her gün TR 10:00\'da yenilenir'}
+              {report?.nextQuotaReset
+                ? isAr
+                  ? `التجدد القادم: ${report.nextQuotaReset.istanbulTimeLabel} بتوقيت تركيا (${report.nextQuotaReset.pacificOffsetLabel})`
+                  : `Sonraki yenilenme: TR ${report.nextQuotaReset.istanbulTimeLabel} (${report.nextQuotaReset.pacificOffsetLabel})`
+                : isAr
+                ? 'منتصف الليل بتوقيت المحيط الهادئ (11:00 شتاءً / 10:00 صيفاً في تركيا)'
+                : 'Pasifik gece yarısı (TR kış 11:00 / yaz 10:00)'}
             </div>
           </div>
 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-            <div className="text-xs text-slate-500">{isAr ? 'الحد المجاني اليومي للكتابة' : 'Günlük Ücretsiz Yazma Limiti'}</div>
-            <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {formatNumberLatin(report?.sparkLimits.dailyWrites || 40000)}
+            <div className="text-xs text-slate-500">
+              {isAr ? 'المرجع اليومي للكتابة / الحذف (Standard)' : 'Günlük Yazma / Silme (Standard)'}
+            </div>
+            <div className="text-lg font-bold text-slate-900 font-mono tabular-nums" dir="ltr">
+              {formatNumberLatin(report?.sparkLimits.dailyWrites ?? 20000)} / {formatNumberLatin(report?.sparkLimits.dailyDeletes ?? 20000)}
             </div>
             <div className="text-[11px] text-slate-500">
-              {isAr ? 'وحدة 1 KiB (Spark مجاني — يتوسع في Blaze)' : '1 KiB birimi (Spark ücretsiz — Blaze sınırsız)'}
+              {isAr ? 'الحدود الفعلية تعتمد على نوع قاعدة البيانات في Console' : 'Gerçek limitler veritabanı sürümüne göre değişir'}
             </div>
           </div>
 
@@ -295,6 +364,152 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
             <div className="text-[11px] text-slate-500">
               {isAr ? 'أخطاء وبحث ونشاط — لا تؤثر على الطلبات' : 'Hata, arama ve aktivite kayıtları'}
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Three strictly separated measurement sources — NEVER summed together */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* 1) Backend per-instance in-memory meter */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="space-y-1 border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              {isAr ? 'ما رصده الـ Backend (منذ آخر تشغيل، لكل نسخة سيرفر)' : 'Backend Tarafından Ölçülen (Son başlatmadan beri, sunucu örneği başına)'}
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {isAr
+                ? 'عداد ذاكرة لهذه النسخة فقط — ليس استهلاك المشروع الكلي.'
+                : 'Yalnızca bu sunucu örneğinin bellek sayacıdır; proje toplamı değildir.'}
+            </p>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+              <div className="text-[11px] text-slate-500">{isAr ? 'قراءات' : 'Okuma'}</div>
+              <div className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                {formatNumberLatin(report?.backendMeter?.totalReads || 0)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+              <div className="text-[11px] text-slate-500">{isAr ? 'كتابات' : 'Yazma'}</div>
+              <div className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                {formatNumberLatin(report?.backendMeter?.totalWrites || 0)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+              <div className="text-[11px] text-slate-500">{isAr ? 'حذف' : 'Silme'}</div>
+              <div className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                {formatNumberLatin(report?.backendMeter?.totalDeletes || 0)}
+              </div>
+            </div>
+          </div>
+          {report?.backendMeter?.startedAt && (
+            <div className="text-[11px] text-slate-400">
+              {isAr ? 'بداية الرصد:' : 'Başlangıç:'}{' '}
+              <span className="font-mono tabular-nums">{formatTimeLatin(report.backendMeter.startedAt, lang)}</span>
+            </div>
+          )}
+          <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100 pt-1">
+            {(report?.backendMeter?.routes || []).length === 0 ? (
+              <div className="py-3 text-xs text-slate-400 text-center">
+                {isAr ? 'لا توجد قراءات مسجلة بعد في هذه النسخة' : 'Bu örnekte henüz kayıtlı okuma yok'}
+              </div>
+            ) : (
+              (report?.backendMeter?.routes || []).map((row) => (
+                <div key={row.route} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono text-slate-700 truncate" dir="ltr" title={row.route}>
+                    {row.route}
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-900 shrink-0" dir="ltr">
+                    R:{formatNumberLatin(row.reads)} · W:{formatNumberLatin(row.writes)} · D:{formatNumberLatin(row.deletes)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* 2) Browser session reads */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="space-y-1 border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              {isAr ? 'ما رصده هذا المتصفح' : 'Bu Tarayıcının Ölçtüğü'}
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {isAr
+                ? 'قراءات SDK في تبويب المتصفح الحالي فقط — ليس استهلاك المشروع الكلي.'
+                : 'Yalnızca mevcut tarayıcı sekmesindeki SDK okumalarıdır; proje toplamı değildir.'}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between">
+            <span className="text-xs text-slate-600">{isAr ? 'قراءات الجلسة الحالية' : 'Mevcut oturum okumaları'}</span>
+            <span className="text-lg font-bold text-slate-900 font-mono tabular-nums">
+              {formatNumberLatin(browserStats?.totalReads || 0)}
+            </span>
+          </div>
+          <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100 pt-1">
+            {Object.entries(browserStats?.byPage || {}).length === 0 ? (
+              <div className="py-3 text-xs text-slate-400 text-center">
+                {isAr ? 'لا توجد قراءات مسجلة في هذا التبويب' : 'Bu sekmede kayıtlı okuma yok'}
+              </div>
+            ) : (
+              Object.entries(browserStats?.byPage || {})
+                .sort((a, b) => b[1] - a[1])
+                .map(([page, count]) => (
+                  <div key={page} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono text-slate-700 truncate" dir="ltr">
+                      {page}
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 shrink-0">
+                      {formatNumberLatin(count)}
+                    </span>
+                  </div>
+                ))
+            )}
+          </div>
+        </div>
+
+        {/* 3) Authoritative Firebase Console usage */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+          <div className="space-y-2">
+            <div className="space-y-1 border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">
+                {isAr ? 'الاستهلاك الفعلي: من Firebase Console' : 'Gerçek Kullanım: Firebase Console'}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                {isAr
+                  ? 'المصدر الرسمي الوحيد لإجمالي استهلاك المشروع والحدود الفعلية حسب نوع قاعدة البيانات.'
+                  : 'Toplam proje kullanımının ve veritabanı sürümüne göre gerçek limitlerin tek resmi kaynağıdır.'}
+              </p>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {isAr
+                ? 'لا يمكن جمع عدّاد السيرفر أو المتصفح معاً أو اعتبارهما إجمالي المشروع لأن هناك نسخ سيرفر متعددة وزواراً متعددين وتكلفة استعلامات وفهارس إضافية.'
+                : 'Sunucu ve tarayıcı sayaçları birden fazla örnek, ziyaretçi ve indeks maliyeti nedeniyle toplanmaz veya proje toplamı sayılmaz.'}
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 pt-2">
+            {report?.consoleUsageUrl && (
+              <a
+                href={report.consoleUsageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full justify-center px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors inline-flex items-center gap-2"
+              >
+                <i className="fas fa-external-link-alt text-[11px]" />
+                <span>{isAr ? 'فتح الاستخدام الفعلي في Firebase Console' : 'Firebase Console Kullanımını Aç'}</span>
+              </a>
+            )}
+            {report?.consoleBillingUrl && (
+              <a
+                href={report.consoleBillingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full justify-center px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors inline-flex items-center gap-2"
+              >
+                <span>{isAr ? 'إعدادات قاعدة البيانات والخطة' : 'Veritabanı ve Plan Ayarları'}</span>
+                <i className="fas fa-arrow-up-right-from-square text-[10px]" />
+              </a>
+            )}
           </div>
         </div>
       </div>
@@ -528,15 +743,15 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
             </div>
           </div>
 
-          {/* Plain-language guidance on Enterprise 4 KiB metering & Blaze upgrade */}
+          {/* Plain-language guidance on database editions, Pacific reset & Blaze upgrade */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">
-              {isAr ? 'لماذا ظهر حد الحصة وكيف تتخلص منه نهائياً؟' : 'Kota Sınırı Neden Oluştu ve Nasıl Kalıcı Çözülür?'}
+              {isAr ? 'توضيح حدود الحصة ووقت التجدد' : 'Kota Limitleri ve Yenilenme Zamanı'}
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               {isAr
-                ? 'في قاعدة Firestore Enterprise تحسب الحصة المجانية (Spark) بوحدات حجم (كل 4 KiB قراءة = وحدة، وكل 1 KiB كتابة = وحدة). مع زيادة المنتجات والطلبات، قراءة المستند الواحد الكبير قد تستهلك عدة وحدات. يتجدد الحد يومياً الساعة 10:00 صباحاً بتوقيت تركيا، ولإنهاء التوقف نهائياً فعّل خطة Blaze مع بقاء الحصة المجانية اليومية فعالة.'
-                : 'Firestore Enterprise Spark planında kota 4 KiB okuma ve 1 KiB yazma birimleriyle ölçülür; belgeler büyüdükçe tek okuma birden fazla birim tüketir. Limit her gün TR 10:00\'da yenilenir; kalıcı çözüm için Blaze planını etkinleştirebilirsiniz.'}
+                ? 'تعتمد الحدود اليومية على نوع قاعدة البيانات في Firebase (في Standard المجاني: 50,000 قراءة، 20,000 كتابة، و 20,000 حذف يومياً). وقد لا تنطبق الحصة المجانية على القواعد المسمّاة أو تختلف في Enterprise، لذلك المرجع النهائي هو Firebase Console. يتجدد العداد عند منتصف الليل بتوقيت المحيط الهادئ (11:00 صباحاً في تركيا شتاءً و 10:00 صيفاً).'
+                : 'Günlük limitler veritabanı sürümüne göre değişir (Standard ücretsiz: 50,000 okuma, 20,000 yazma, 20,000 silme). Adlandırılmış veritabanlarında veya Enterprise sürümünde koşullar farklı olabilir; resmi kaynak Firebase Console\'dur. Sıfırlama Pasifik gece yarısındadır (TR kış 11:00, yaz 10:00).'}
             </p>
             {report?.consoleBillingUrl && (
               <a
@@ -545,7 +760,7 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
               >
-                <span>{isAr ? 'ترقية قاعدة البيانات إلى خطة Blaze في Firebase' : 'Firebase Blaze Planına Geç'}</span>
+                <span>{isAr ? 'مراجعة الخطة والترقية إلى Blaze في Firebase' : 'Firebase Planı ve Blaze Ayarlarını Aç'}</span>
                 <i className="fas fa-arrow-up-right-from-square text-[10px]" />
               </a>
             )}

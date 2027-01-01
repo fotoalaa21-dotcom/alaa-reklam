@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { User, Lang } from '../types';
 import { saveUserToFirestore } from '../firebaseService';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
+import { Button } from './ui';
 
 interface CompleteProfileModalProps {
   currentUser: User;
@@ -114,11 +115,11 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
       aria-label={isAr ? 'الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi' : 'Profile & Shipping Address'}
       className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4 animate-fade-in font-sans"
     >
-      <div className="bg-white rounded-3xl border border-slate-200/90 shadow-2xl p-5 sm:p-7 max-w-xl w-full my-4 space-y-5 max-h-[92vh] overflow-y-auto text-start relative">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl p-5 sm:p-7 max-w-xl w-full my-4 space-y-5 max-h-[92vh] overflow-y-auto text-start relative">
         {/* Top Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200/70 text-orange-600 flex items-center justify-center shrink-0 mt-0.5">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200/70 text-orange-600 flex items-center justify-center shrink-0 mt-0.5">
               <i className="fas fa-id-card text-base"></i>
             </div>
             <div className="space-y-0.5">
@@ -132,15 +133,16 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
           </div>
 
           {onClose && (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="icon-sm"
               onClick={onClose}
               aria-label={isAr ? 'إغلاق' : 'Kapat'}
-              className="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0"
               title={isAr ? 'إغلاق' : 'Kapat'}
             >
               <i className="fas fa-times text-sm"></i>
-            </button>
+            </Button>
           )}
         </div>
 
@@ -171,23 +173,25 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
 
           {/* Primary Save Action */}
           <div className="pt-3 border-t border-slate-100">
-            <button
+            <Button
               type="submit"
+              variant="default"
+              size="lg"
               disabled={loading}
-              className="w-full bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white font-extrabold text-sm py-3.5 px-6 rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="w-full"
             >
               {loading ? (
                 <>
-                  <i className="fas fa-spinner fa-spin text-sm"></i>
+                  <i className="fas fa-spinner fa-spin text-sm shrink-0"></i>
                   <span>{isAr ? 'جاري الحفظ...' : isTr ? 'Kaydediliyor...' : 'Saving...'}</span>
                 </>
               ) : (
                 <>
-                  <i className="fas fa-check-circle text-sm"></i>
+                  <i className="fas fa-check-circle text-sm shrink-0"></i>
                   <span>{isAr ? 'حفظ وتفعيل الحساب' : isTr ? 'Hesabı Kaydet ve Aktifleştir' : 'Save & Activate Account'}</span>
                 </>
               )}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

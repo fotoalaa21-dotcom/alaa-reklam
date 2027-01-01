@@ -3,6 +3,7 @@ import { Lang, User, SiteConfig } from '../types';
 import { getSiteConfigFromFirestore } from '../firebaseService';
 import { DEFAULT_LEGAL_DOCS } from '../LegalConfig';
 import { getCompanyProfile } from '../utils/companyProfile';
+import { Button } from './ui';
 
 type LegalTabKey = 'privacy' | 'terms' | 'cookies' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery' | 'payment';
 
@@ -75,7 +76,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50/70 pt-24 pb-20 px-4 md:px-8 text-start font-sans">
+    <div className="min-h-screen bg-slate-50/70 py-8 md:py-12 px-4 md:px-8 text-start font-sans">
       <div className="max-w-4xl mx-auto space-y-6">
 
         {/* Clean Minimalist Header Bar */}
@@ -103,13 +104,13 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                 type="button"
                 onClick={() => handleTabSelect(doc.key)}
                 aria-current={isSelected ? 'page' : undefined}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                className={`inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold leading-none whitespace-nowrap transition cursor-pointer border ${
                   isSelected
                     ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
                     : 'bg-white text-slate-700 border-slate-200 hover:border-orange-300 hover:text-orange-700'
                 }`}
               >
-                <i className={`${doc.icon} text-[11px]`} aria-hidden="true"></i>
+                <i className={`${doc.icon} text-xs shrink-0`} aria-hidden="true"></i>
                 <span>{isAr ? doc.labelAr : doc.labelTr}</span>
               </button>
             );
@@ -117,7 +118,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
         </nav>
 
         {/* Isolated Formal Document Card View */}
-        <div className="bg-white rounded-3xl p-6 md:p-10 border border-slate-200/90 shadow-md space-y-8 text-slate-800 leading-relaxed text-xs md:text-sm select-text">
+        <div className="bg-white rounded-2xl p-6 md:p-10 border border-slate-200/90 shadow-md space-y-8 text-slate-800 leading-relaxed text-xs md:text-sm select-text">
 
           {/* Document Header */}
           <div className="border-b border-slate-200 pb-5 flex items-center justify-between gap-4">
@@ -324,14 +325,16 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                     <p className="text-xs leading-relaxed text-slate-700">
                       يمكنك تعديل اختياراتك أو سحب موافقتك في أي لحظة عبر زر «إعدادات الخصوصية» أسفل الموقع أو مباشرة من الزر التالي، كما يمكنك مسح الكوكيز من إعدادات متصفحك.
                     </p>
-                    <button
+                    <Button
                       type="button"
+                      variant="default"
+                      size="md"
                       onClick={() => window.dispatchEvent(new Event('alaa-open-cookie-settings'))}
-                      className="mt-2 inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
+                      className="mt-2"
                     >
-                      <i className="fas fa-sliders-h"></i>
+                      <i className="fas fa-sliders-h text-xs shrink-0"></i>
                       <span>فتح مركز إعدادات الكوكيز الآن</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ) : (
@@ -358,14 +361,16 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                     <p className="text-xs leading-relaxed text-slate-700">
                       Tercihlerinizi dilediğiniz zaman sayfa altındaki «Gizlilik Ayarları» bağlantısından veya aşağıdaki butondan değiştirebilir, tarayıcı ayarlarınızdan çerezleri temizleyebilirsiniz.
                     </p>
-                    <button
+                    <Button
                       type="button"
+                      variant="default"
+                      size="md"
                       onClick={() => window.dispatchEvent(new Event('alaa-open-cookie-settings'))}
-                      className="mt-2 inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
+                      className="mt-2"
                     >
-                      <i className="fas fa-sliders-h"></i>
+                      <i className="fas fa-sliders-h text-xs shrink-0"></i>
                       <span>Çerez Tercihlerini Şimdi Yönet</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}

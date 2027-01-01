@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
+import { SubsiteLaunchPanel } from './SubsiteLaunchPanel';
 import { Lang, Order, OrderStatus, PaymentStatus, User, SupportMessage, Complaint } from '../types';
 import { InternationalPhoneInput } from './InternationalPhoneInput';
 import UnifiedAddressForm from './UnifiedAddressForm';
+import { Button, ButtonGroup } from './ui';
 import { PRODUCTS_DB } from '../constants';
 import { useCompanyProfile } from '../utils/companyProfile';
 import { 
@@ -1949,7 +1951,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               </div>
 
               {/* Centered White Card Container */}
-              <div className="bg-white rounded-3xl border border-slate-200/95 shadow-sm p-8 md:p-10 space-y-6">
+              <div className="bg-white rounded-2xl border border-slate-200/95 shadow-sm p-6 sm:p-8 md:p-10 space-y-6">
                 
                 {/* Auth Feedback Alerts */}
                 {authError && (
@@ -1961,43 +1963,46 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 {authSuccess && (
                   <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-950 text-xs leading-relaxed font-bold shadow-sm space-y-3 animate-fade-in">
                     <div className="flex items-center gap-2 text-emerald-700 font-black text-sm">
-                      <i className="fas fa-check-circle text-base"></i>
+                      <i className="fas fa-check-circle text-base shrink-0"></i>
                       <span>{lang === 'ar' ? 'العملية تمت بنجاح! 🎉' : 'İşlem Başarıyla Tamamlandı! 🎉'}</span>
                     </div>
                     <p className="text-slate-700 text-xs font-normal">
                       {authSuccess}
                     </p>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
+                      <Button
                         type="button"
                         id="inline-auth-go-home-btn"
+                        variant="success"
+                        size="sm"
                         onClick={() => setPage('home')}
-                        className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                       >
-                        <i className="fas fa-home text-xs"></i>
+                        <i className="fas fa-home text-xs shrink-0"></i>
                         <span>{lang === 'ar' ? 'الانتقال للرئيسية' : 'Ana Sayfaya Git'}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         id="inline-auth-continue-shopping-btn"
+                        variant="default"
+                        size="sm"
                         onClick={() => setPage('shop')}
-                        className="bg-orange-500 hover:bg-orange-600 active:scale-95 text-white font-black text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                       >
-                        <i className="fas fa-shopping-bag text-xs"></i>
+                        <i className="fas fa-shopping-bag text-xs shrink-0"></i>
                         <span>{lang === 'ar' ? 'استكمال التسوق' : 'Alışverişe Devam Et'}</span>
-                      </button>
+                      </Button>
                       {authTab === 'forgot' && (
-                        <button
+                        <Button
                           type="button"
+                          variant="secondary"
+                          size="sm"
                           onClick={() => {
                             setAuthTab('login');
                             setAuthSuccess('');
                             setAuthError('');
                           }}
-                          className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs px-3 py-2 rounded-xl transition cursor-pointer"
                         >
                           {lang === 'ar' ? 'العودة لتسجيل الدخول' : 'Girişe Dön'}
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -2017,7 +2022,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'E-posta Adresi'}
                         value={loginIdentifier}
                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
+                        className={`w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
                       />
                     </div>
 
@@ -2032,7 +2037,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder={lang === 'ar' ? 'كلمة المرور' : 'Şifre'}
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
-                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
+                        className={`w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
                       />
                     </div>
 
@@ -2041,22 +2046,24 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <button
                         type="button"
                         onClick={() => { setAuthTab('forgot'); setAuthError(''); setAuthSuccess(''); }}
-                        className="text-xs text-slate-500 hover:text-orange-500 hover:underline transition font-bold"
+                        className="text-xs text-slate-500 hover:text-orange-600 hover:underline transition font-bold cursor-pointer"
                       >
                         {lang === 'ar' ? 'نسيت كلمة المرور' : 'Şifremi Unuttum'}
                       </button>
                     </div>
 
                     {/* Solid Single Focal Submit Button (Highly Prominent) */}
-                    <div className="pt-2">
-                      <button
+                    <div className="pt-1">
+                      <Button
                         type="submit"
+                        variant="dark"
+                        size="lg"
                         disabled={isAuthLoading}
-                        className="w-full bg-slate-900 hover:bg-slate-900 text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full"
                       >
                         {isAuthLoading ? (
                           <>
-                            <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                            <svg className="animate-spin h-4 w-4 text-white shrink-0" fill="none" viewBox="0 0 24 24">
                               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
@@ -2065,11 +2072,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         ) : (
                           lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap'
                         )}
-                      </button>
+                      </Button>
                     </div>
 
                     {/* Secondary Subtle Call-To-Action to Create Account (Zero Button-Confusion) */}
-                    <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-2xl border border-slate-100 p-3">
+                    <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-xl border border-slate-100 p-3">
                       <span className="text-xs text-slate-500 font-medium">
                         {lang === 'ar' ? 'ليس لديك حساب بعد؟ ' : 'Henüz hesabınız yok mu? '}
                       </span>
@@ -2090,11 +2097,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     </div>
 
                     {/* Google Login Button */}
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="lg"
                       disabled={isAuthLoading}
                       onClick={handleGoogleSignIn}
-                      className="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold py-3.5 px-4 rounded-xl border border-slate-200 hover:border-slate-300 transition text-center text-xs md:text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full"
                     >
                       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none">
                         <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -2103,7 +2112,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
                       </svg>
                       <span>{lang === 'ar' ? 'الدخول بواسطة Google' : lang === 'en' ? 'Sign in with Google' : 'Google ile Giriş Yap'}</span>
-                    </button>
+                    </Button>
                   </form>
                 )}
 
@@ -2120,7 +2129,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder=""
                         value={signupName}
                         onChange={(e) => setSignupName(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition"
                       />
                     </div>
 
@@ -2147,7 +2156,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder=""
                         value={signupEmail}
                         onChange={(e) => setSignupEmail(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left placeholder:text-left"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left placeholder:text-left"
                       />
                     </div>
 
@@ -2163,20 +2172,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder="••••••••"
                         value={signupPassword}
                         onChange={(e) => setSignupPassword(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left placeholder:text-left"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left placeholder:text-left"
                       />
                     </div>
 
                     {/* Solid Single Focal Submit Button (Highly Prominent) */}
                     <div className="pt-2">
-                      <button
+                      <Button
                         type="submit"
+                        variant="success"
+                        size="lg"
                         disabled={isAuthLoading}
-                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full"
                       >
                         {isAuthLoading ? (
                           <>
-                            <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                            <svg className="animate-spin h-4 w-4 text-white shrink-0" fill="none" viewBox="0 0 24 24">
                               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
@@ -2185,18 +2196,18 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         ) : (
                           lang === 'ar' ? 'سجل الحساب' : 'Kayıt Ol'
                         )}
-                      </button>
+                      </Button>
                     </div>
 
                     {/* Secondary Subtle Call-To-Action to Log In instead */}
-                    <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-2xl border border-slate-100 p-3">
+                    <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-xl border border-slate-100 p-3">
                       <span className="text-xs text-slate-500 font-medium">
                         {lang === 'ar' ? 'لديك حساب بالفعل؟ ' : 'Zaten hesabınız var mı? '}
                       </span>
                       <button
                         type="button"
                         onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
-                        className="text-xs text-slate-900 hover:text-slate-900 font-black hover:underline transition cursor-pointer"
+                        className="text-xs text-slate-900 hover:text-orange-600 font-black hover:underline transition cursor-pointer"
                       >
                         {lang === 'ar' ? 'تسجيل الدخول الآن 🔑' : 'Giriş Yap 🔑'}
                       </button>
@@ -2218,7 +2229,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder="your.email@example.com"
                         value={forgotIdentifier}
                         onChange={(e) => setForgotIdentifier(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left placeholder:text-left"
+                        className="w-full h-11 bg-white text-xs md:text-sm rounded-xl border border-slate-200 px-3.5 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition text-left placeholder:text-left"
                       />
                     </div>
 
@@ -2228,22 +2239,26 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         : 'Şifrenizi sıfırlamanız için kayıtlı e-posta adresinize veya telefonunuza sıfırlama bağlantısı göndereceğiz.'}
                     </p>
 
-                    <div className="flex flex-row gap-4 pt-4">
-                      <button
+                    <ButtonGroup equalWidth className="grid-cols-2 pt-3">
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="md"
                         onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
-                        className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm"
+                        className="w-full"
                       >
                         {lang === 'ar' ? 'تراجع' : 'Vazgeç'}
-                      </button>
+                      </Button>
 
-                      <button
+                      <Button
                         type="submit"
-                        className="flex-1 bg-slate-900 hover:bg-slate-900 text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm"
+                        variant="dark"
+                        size="md"
+                        className="w-full"
                       >
                         {lang === 'ar' ? 'استعادة كلمة المرور' : 'Şifreyi Sıfırla'}
-                      </button>
-                    </div>
+                      </Button>
+                    </ButtonGroup>
                   </form>
                 )}
 
@@ -2507,6 +2522,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-400 group-hover:text-teal-600 transition`}></i>
                       </button>
                     </div>
+
+                    {/* Connected Subsites SSO Launch Panel (renders nothing when none are active) */}
+                    <SubsiteLaunchPanel lang={lang} variant="mobile" />
 
                     {/* D. Promotional Banner Card (Paylaş Kazan / شارك واربح) */}
                     <div className="bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500 rounded-2xl p-3 text-white shadow-sm flex items-center justify-between gap-2.5 relative overflow-hidden">
@@ -2833,17 +2851,19 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     </div>
 
                     {/* I. LOGOUT BUTTON */}
-                    <div>
+                    <div className="pt-3 mt-1 border-t border-slate-200/80">
                       <button
                         type="button"
                         onClick={handleLogout}
-                        className="w-full py-2.5 px-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs active:scale-98"
+                        aria-label={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                        title={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                        className="w-full py-2.5 px-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs active:scale-98 shrink-0"
                       >
                         <div className="flex items-center gap-2">
-                          <i className="fas fa-sign-out-alt text-rose-500 text-xs"></i>
-                          <span>{lang === 'ar' ? 'تسجيل الخروج من الحساب' : 'Çıkış Yap'}</span>
+                          <i className="fas fa-sign-out-alt text-rose-500 text-xs shrink-0"></i>
+                          <span>{lang === 'ar' ? 'تسجيل الخروج من الحساب' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}</span>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-rose-400`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-rose-400 shrink-0`}></i>
                       </button>
                     </div>
 
@@ -2991,16 +3011,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                     </div>
 
-                    {/* Logout Button */}
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="w-full py-2.5 px-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs"
-                    >
-                      <span className="font-extrabold">{lang === 'ar' ? 'تسجيل الخروج' : 'Çıkış Yap'}</span>
-                      <i className="fas fa-sign-out-alt text-rose-500 text-xs"></i>
-                    </button>
-
                     {/* Delete Account Button (Mobile Account Settings) */}
                     {!(currentUser.isAdmin || (currentUser.role && ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'accountant', 'cashier', 'designer', 'marketing'].includes(currentUser.role))) && (
                       <button
@@ -3013,10 +3023,24 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         }}
                         className="w-full py-2.5 px-3.5 rounded-2xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-bold text-xs flex items-center justify-between transition cursor-pointer border border-slate-200 hover:border-rose-200"
                       >
-                        <span>{lang === 'ar' ? 'حذف الحساب نهائياً' : 'Hesabı Kalıcı Olarak Sil'}</span>
-                        <i className="fas fa-trash-alt text-rose-500 text-xs"></i>
+                        <span>{lang === 'ar' ? 'حذف الحساب نهائياً' : lang === 'en' ? 'Delete Account Permanently' : 'Hesabı Kalıcı Olarak Sil'}</span>
+                        <i className="fas fa-trash-alt text-rose-500 text-xs shrink-0"></i>
                       </button>
                     )}
+
+                    {/* Logout Button (always last element at bottom separated by light top border) */}
+                    <div className="pt-3 mt-1 border-t border-slate-200/80">
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        aria-label={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                        title={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                        className="w-full py-2.5 px-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs shrink-0"
+                      >
+                        <span className="font-extrabold">{lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}</span>
+                        <i className="fas fa-sign-out-alt text-rose-500 text-xs shrink-0"></i>
+                      </button>
+                    </div>
 
                   </div>
                 )}
@@ -3026,7 +3050,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
           {/* DESKTOP & MOBILE CONTENT VIEW CONTAINER */}
           <div className="flex flex-col md:flex-row md:gap-5 lg:gap-6 md:items-start w-full">
             {/* Left/Start Fixed Vertical Sidebar Menu (Tablet & Desktop) */}
-            <div className="hidden md:block md:w-56 lg:w-64 xl:w-72 shrink-0 bg-white border border-slate-50 rounded-2xl p-3.5 lg:p-4 space-y-4 text-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto scrollbar-none shadow-2xs">
+            <div
+              className="hidden md:block md:w-56 lg:w-64 xl:w-72 shrink-0 bg-white border border-slate-50 rounded-2xl p-3.5 lg:p-4 space-y-4 text-start sticky overflow-y-auto scrollbar-none shadow-2xs"
+              style={{
+                top: '16px',
+                maxHeight: 'calc(100dvh - 32px)',
+              }}
+            >
               
               {/* Sidebar Header: User Avatar & Info */}
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100 flex items-center gap-3">
@@ -3114,6 +3144,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     </button>
                   </div>
                 </div>
+
+                {/* Group 1b: منصاتي المرتبطة (SSO Launch) */}
+                <SubsiteLaunchPanel lang={lang} variant="sidebar" />
 
                 {/* Group 2: المفضلة والعروض */}
                 <div>
@@ -3432,14 +3465,18 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="w-full p-2 rounded-xl flex items-center gap-2 text-xs text-rose-600 hover:bg-rose-50 font-extrabold transition cursor-pointer"
-                >
-                  <i className="fas fa-sign-out-alt text-rose-500 text-xs w-5 text-center"></i>
-                  <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Çıkış Yap'}</span>
-                </button>
+                <div className="pt-2.5 mt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    aria-label={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                    title={lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}
+                    className="w-full p-2 rounded-xl flex items-center gap-2 text-xs text-rose-600 hover:bg-rose-50 font-extrabold transition cursor-pointer shrink-0"
+                  >
+                    <i className="fas fa-sign-out-alt text-rose-500 text-xs w-5 text-center shrink-0"></i>
+                    <span>{lang === 'ar' ? 'تسجيل الخروج' : lang === 'en' ? 'Sign Out' : 'Çıkış Yap'}</span>
+                  </button>
+                </div>
               </div>
 
             </div>

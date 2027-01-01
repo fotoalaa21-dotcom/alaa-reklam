@@ -13,6 +13,7 @@ import { getProductDefaultImage, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/produ
 import { auth } from '../firebase';
 
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
+import { Button, Input, Textarea, Select } from './ui';
 
 interface HomeWidgetsProps {
   lang: Lang;
@@ -38,25 +39,32 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Signage & Billboards',
     accentTone: 'orange',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brBillboardScreen" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#ea580c" />
             <stop offset="55%" stopColor="#f97316" />
             <stop offset="100%" stopColor="#f59e0b" />
           </linearGradient>
+          <clipPath id="brBillboardClip">
+            <polygon points="27,28 93,22 93,60 27,66" />
+          </clipPath>
         </defs>
-        <circle cx="38" cy="16" r="2.2" fill="#f59e0b" />
-        <circle cx="62" cy="14" r="2.2" fill="#f59e0b" />
-        <circle cx="86" cy="12" r="2.2" fill="#f59e0b" />
-        <line x1="38" y1="16" x2="38" y2="24" stroke="#64748b" strokeWidth="1.8" />
-        <line x1="62" y1="14" x2="62" y2="22" stroke="#64748b" strokeWidth="1.8" />
-        <line x1="86" y1="12" x2="86" y2="20" stroke="#64748b" strokeWidth="1.8" />
-        <polygon points="22,24 98,18 98,64 22,70" fill="#1e293b" stroke="#ea580c" strokeWidth="2.5" />
-        <polygon points="27,28 93,22 93,60 27,66" fill="url(#brBillboardScreen)" />
-        <polygon points="56,59 93,34 93,60 27,66" fill="#fde68a" opacity="0.35" />
-        <line x1="35" y1="40" x2="68" y2="37" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
-        <line x1="35" y1="49" x2="54" y2="47" stroke="#ffedd5" strokeWidth="2" strokeLinecap="round" />
+        <g className="cat-anim-board">
+          <circle cx="38" cy="16" r="2.4" fill="#f59e0b" className="cat-anim-lamp-1" />
+          <circle cx="62" cy="14" r="2.4" fill="#f59e0b" className="cat-anim-lamp-2" />
+          <circle cx="86" cy="12" r="2.4" fill="#f59e0b" className="cat-anim-lamp-3" />
+          <line x1="38" y1="16" x2="38" y2="24" stroke="#64748b" strokeWidth="1.8" />
+          <line x1="62" y1="14" x2="62" y2="22" stroke="#64748b" strokeWidth="1.8" />
+          <line x1="86" y1="12" x2="86" y2="20" stroke="#64748b" strokeWidth="1.8" />
+          <polygon points="22,24 98,18 98,64 22,70" fill="#1e293b" stroke="#ea580c" strokeWidth="2.5" />
+          <polygon points="27,28 93,22 93,60 27,66" fill="url(#brBillboardScreen)" />
+          <g clipPath="url(#brBillboardClip)">
+            <polygon points="50,62 84,22 98,22 64,62" fill="#fde68a" className="cat-anim-sheen" />
+          </g>
+          <line x1="35" y1="40" x2="68" y2="37" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
+          <line x1="35" y1="49" x2="54" y2="47" stroke="#ffedd5" strokeWidth="2" strokeLinecap="round" />
+        </g>
         <rect x="36" y="69" width="5" height="15" rx="1" fill="#475569" />
         <rect x="58" y="67" width="5" height="17" rx="1" fill="#475569" />
         <rect x="80" y="65" width="5" height="19" rx="1" fill="#475569" />
@@ -71,7 +79,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Business Cards',
     accentTone: 'amber',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brGoldCard" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#fde68a" />
@@ -83,17 +91,21 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#2e1065" />
           </linearGradient>
         </defs>
-        <g transform="translate(65, 58) rotate(-22)">
-          <rect x="-26" y="-15" width="52" height="30" rx="4" fill="#ffffff" stroke="#fdba74" strokeWidth="1.5" />
-          <line x1="-18" y1="-5" x2="8" y2="-5" stroke="#ea580c" strokeWidth="2.5" strokeLinecap="round" />
-          <line x1="-18" y1="2" x2="14" y2="2" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="-18" y1="7" x2="4" y2="7" stroke="#cbd5e1" strokeWidth="1.5" strokeLinecap="round" />
+        <g className="cat-anim-card-back">
+          <g transform="translate(65, 58) rotate(-22)">
+            <rect x="-26" y="-15" width="52" height="30" rx="4" fill="#ffffff" stroke="#fdba74" strokeWidth="1.5" />
+            <line x1="-18" y1="-5" x2="8" y2="-5" stroke="#ea580c" strokeWidth="2.5" strokeLinecap="round" />
+            <line x1="-18" y1="2" x2="14" y2="2" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="-18" y1="7" x2="4" y2="7" stroke="#cbd5e1" strokeWidth="1.5" strokeLinecap="round" />
+          </g>
         </g>
-        <g transform="translate(46, 40) rotate(-26)">
-          <rect x="-28" y="-16" width="56" height="32" rx="4" fill="url(#brDarkCard)" stroke="#f59e0b" strokeWidth="1.2" />
-          <path d="M0 -16 L28 -16 L28 16 L-10 16 Z" fill="url(#brGoldCard)" />
-          <line x1="-20" y1="-4" x2="-2" y2="-4" stroke="#fde68a" strokeWidth="2.5" strokeLinecap="round" />
-          <line x1="-20" y1="3" x2="-6" y2="3" stroke="#e2e8f0" strokeWidth="1.5" strokeLinecap="round" />
+        <g className="cat-anim-card-front">
+          <g transform="translate(46, 40) rotate(-26)">
+            <rect x="-28" y="-16" width="56" height="32" rx="4" fill="url(#brDarkCard)" stroke="#f59e0b" strokeWidth="1.2" />
+            <path d="M0 -16 L28 -16 L28 16 L-10 16 Z" fill="url(#brGoldCard)" />
+            <line x1="-20" y1="-4" x2="-2" y2="-4" stroke="#fde68a" strokeWidth="2.5" strokeLinecap="round" />
+            <line x1="-20" y1="3" x2="-6" y2="3" stroke="#e2e8f0" strokeWidth="1.5" strokeLinecap="round" />
+          </g>
         </g>
       </svg>
     ),
@@ -106,7 +118,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Paper Printing',
     accentTone: 'deepOrange',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brPrinterBody" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#f8fafc" />
@@ -122,12 +134,14 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
         <rect x="28" y="14" width="64" height="18" rx="4" fill="#1e293b" />
         <rect x="16" y="28" width="88" height="32" rx="7" fill="url(#brPrinterBody)" stroke="#94a3b8" strokeWidth="1" />
         <rect x="22" y="34" width="76" height="10" rx="3" fill="#2e1065" />
-        <circle cx="90" cy="49" r="2.5" fill="#ea580c" />
-        <circle cx="83" cy="49" r="2" fill="#f59e0b" />
+        <circle cx="90" cy="49" r="2.5" fill="#ea580c" className="cat-anim-led-1" />
+        <circle cx="83" cy="49" r="2" fill="#f59e0b" className="cat-anim-led-2" />
         <rect x="26" y="54" width="68" height="6" rx="2" fill="#2e1065" />
-        <polygon points="32,57 88,57 96,86 24,86" fill="url(#brPrintSheet)" stroke="#fdba74" strokeWidth="1" />
-        <circle cx="66" cy="73" r="8" fill="#1e293b" opacity="0.85" />
-        <path d="M36 78 Q52 62 72 78" stroke="#fef08a" strokeWidth="3" fill="none" strokeLinecap="round" />
+        <g className="cat-anim-paper-feed">
+          <polygon points="32,57 88,57 96,86 24,86" fill="url(#brPrintSheet)" stroke="#fdba74" strokeWidth="1" />
+          <circle cx="66" cy="73" r="8" fill="#1e293b" opacity="0.85" />
+          <path d="M36 78 Q52 62 72 78" stroke="#fef08a" strokeWidth="3" fill="none" strokeLinecap="round" />
+        </g>
       </svg>
     ),
   },
@@ -139,7 +153,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Stands & Flags',
     accentTone: 'orange',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brRollupBanner" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#ea580c" />
@@ -147,12 +161,20 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#f59e0b" />
           </linearGradient>
         </defs>
-        <rect x="30" y="16" width="34" height="58" rx="3" fill="url(#brRollupBanner)" stroke="#1e293b" strokeWidth="1.5" />
-        <line x1="36" y1="28" x2="58" y2="28" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="36" y1="36" x2="52" y2="36" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
-        <circle cx="47" cy="54" r="8" fill="#ffffff" opacity="0.28" />
+        <g className="cat-anim-rollup">
+          <rect x="30" y="16" width="34" height="58" rx="3" fill="url(#brRollupBanner)" stroke="#1e293b" strokeWidth="1.5" />
+          <line x1="36" y1="28" x2="58" y2="28" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="36" y1="36" x2="52" y2="36" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="47" cy="54" r="8" fill="#ffffff" opacity="0.28" />
+        </g>
         <polygon points="24,74 70,74 74,81 20,81" fill="#64748b" />
-        <path d="M78,78 L78,16 C96,18 98,38 89,52 C85,58 78,62 78,64" fill="#1e293b" stroke="#f97316" strokeWidth="1.5" />
+        <path
+          d="M78,78 L78,16 C96,18 98,38 89,52 C85,58 78,62 78,64"
+          fill="#1e293b"
+          stroke="#f97316"
+          strokeWidth="1.5"
+          className="cat-anim-flag-wave"
+        />
         <rect x="73" y="77" width="12" height="4" rx="1.5" fill="#475569" />
       </svg>
     ),
@@ -165,7 +187,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Packaging & Boxes',
     accentTone: 'amber',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brBagFront" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#fb923c" />
@@ -176,12 +198,14 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#9a3412" />
           </linearGradient>
         </defs>
-        <path d="M44,32 C44,16 62,16 62,32" stroke="#1e293b" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-        <path d="M54,29 C54,15 70,15 70,29" stroke="#475569" strokeWidth="2" fill="none" strokeLinecap="round" />
-        <polygon points="32,32 68,36 68,82 32,76" fill="url(#brBagFront)" />
-        <polygon points="68,36 88,28 88,74 68,82" fill="url(#brBagSide)" />
-        <circle cx="50" cy="56" r="8.5" fill="#fff7ed" />
-        <path d="M46,56 L50,51 L54,56 L50,61 Z" fill="#ea580c" />
+        <g className="cat-anim-bag-swing">
+          <path d="M44,32 C44,16 62,16 62,32" stroke="#1e293b" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+          <path d="M54,29 C54,15 70,15 70,29" stroke="#475569" strokeWidth="2" fill="none" strokeLinecap="round" />
+          <polygon points="32,32 68,36 68,82 32,76" fill="url(#brBagFront)" />
+          <polygon points="68,36 88,28 88,74 68,82" fill="url(#brBagSide)" />
+          <circle cx="50" cy="56" r="8.5" fill="#fff7ed" />
+          <path d="M46,56 L50,51 L54,56 L50,61 Z" fill="#ea580c" className="cat-anim-diamond" />
+        </g>
       </svg>
     ),
   },
@@ -193,7 +217,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Promotional Gifts',
     accentTone: 'deepOrange',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brGiftFront" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#f97316" />
@@ -209,16 +233,22 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#b45309" />
           </linearGradient>
         </defs>
+        {/* Gift Box Base */}
         <polygon points="30,44 62,54 62,86 30,74" fill="url(#brGiftFront)" />
         <polygon points="62,54 92,44 92,74 62,86" fill="url(#brGiftSide)" />
-        <polygon points="26,35 62,25 96,35 62,46" fill="#fed7aa" />
-        <polygon points="26,35 62,46 62,55 26,44" fill="url(#brGiftFront)" />
-        <polygon points="62,46 96,35 96,44 62,55" fill="url(#brGiftSide)" />
-        <polygon points="43,39 50,42 50,81 43,78" fill="url(#brGoldRibbon)" />
-        <polygon points="73,42 80,39 80,78 73,81" fill="url(#brGoldRibbon)" />
-        <ellipse cx="52" cy="24" rx="11" ry="6" transform="rotate(-18 52 24)" fill="url(#brGoldRibbon)" />
-        <ellipse cx="70" cy="24" rx="11" ry="6" transform="rotate(18 70 24)" fill="url(#brGoldRibbon)" />
-        <circle cx="61" cy="26" r="4.5" fill="#fef08a" />
+        <polygon points="43,48 50,51 50,81 43,78" fill="url(#brGoldRibbon)" />
+        <polygon points="73,51 80,48 80,78 73,81" fill="url(#brGoldRibbon)" />
+        {/* Animated Gift Lid & Bow */}
+        <g className="cat-anim-gift-lid">
+          <polygon points="26,35 62,25 96,35 62,46" fill="#fed7aa" />
+          <polygon points="26,35 62,46 62,55 26,44" fill="url(#brGiftFront)" />
+          <polygon points="62,46 96,35 96,44 62,55" fill="url(#brGiftSide)" />
+          <polygon points="43,39 50,42 50,51 43,48" fill="url(#brGoldRibbon)" />
+          <polygon points="73,42 80,39 80,48 73,51" fill="url(#brGoldRibbon)" />
+          <ellipse cx="52" cy="24" rx="11" ry="6" transform="rotate(-18 52 24)" fill="url(#brGoldRibbon)" />
+          <ellipse cx="70" cy="24" rx="11" ry="6" transform="rotate(18 70 24)" fill="url(#brGoldRibbon)" />
+          <circle cx="61" cy="26" r="4.5" fill="#fef08a" />
+        </g>
       </svg>
     ),
   },
@@ -230,7 +260,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Laser & Events',
     accentTone: 'amber',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brGoldPlaque" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#fde68a" />
@@ -246,10 +276,12 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
         <line x1="56" y1="28" x2="86" y2="39" stroke="#78350f" strokeWidth="1.5" strokeDasharray="3 2" />
         <line x1="52" y1="38" x2="82" y2="49" stroke="#78350f" strokeWidth="1.5" strokeDasharray="3 2" />
         <line x1="48" y1="48" x2="78" y2="59" stroke="#78350f" strokeWidth="1.5" strokeDasharray="3 2" />
-        <polygon points="36,16 72,26 54,66 18,54" fill="url(#brDarkAcrylic)" stroke="#f59e0b" strokeWidth="1.5" />
-        <line x1="38" y1="28" x2="58" y2="35" stroke="#fde047" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="34" y1="37" x2="54" y2="44" stroke="#f97316" strokeWidth="2" strokeLinecap="round" />
-        <line x1="30" y1="45" x2="46" y2="51" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" />
+        <g className="cat-anim-plaque-front">
+          <polygon points="36,16 72,26 54,66 18,54" fill="url(#brDarkAcrylic)" stroke="#f59e0b" strokeWidth="1.5" />
+          <line x1="38" y1="28" x2="58" y2="35" stroke="#fde047" strokeWidth="2.5" strokeLinecap="round" className="cat-anim-laser-1" />
+          <line x1="34" y1="37" x2="54" y2="44" stroke="#f97316" strokeWidth="2" strokeLinecap="round" className="cat-anim-laser-2" />
+          <line x1="30" y1="45" x2="46" y2="51" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" className="cat-anim-laser-3" />
+        </g>
       </svg>
     ),
   },
@@ -261,20 +293,32 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Official Stamps',
     accentTone: 'orange',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brStampTop" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#ea580c" />
             <stop offset="100%" stopColor="#c2410c" />
           </linearGradient>
         </defs>
-        {/* Stamp Handle & Body */}
-        <ellipse cx="60" cy="24" rx="16" ry="9" fill="url(#brStampTop)" />
-        <path d="M48,28 L72,28 L78,56 L42,56 Z" fill="#1e293b" />
-        <rect x="34" y="54" width="52" height="14" rx="4" fill="url(#brStampTop)" />
-        <rect x="38" y="68" width="44" height="7" rx="2" fill="#475569" />
         {/* Stamp Impression Ring Below */}
-        <ellipse cx="60" cy="83" rx="24" ry="5" fill="none" stroke="#ea580c" strokeWidth="2" strokeDasharray="4 2" />
+        <ellipse
+          cx="60"
+          cy="83"
+          rx="24"
+          ry="5"
+          fill="none"
+          stroke="#ea580c"
+          strokeWidth="2"
+          strokeDasharray="4 2"
+          className="cat-anim-stamp-ring"
+        />
+        {/* Animated Stamp Handle & Body */}
+        <g className="cat-anim-stamp-body">
+          <ellipse cx="60" cy="24" rx="16" ry="9" fill="url(#brStampTop)" />
+          <path d="M48,28 L72,28 L78,56 L42,56 Z" fill="#1e293b" />
+          <rect x="34" y="54" width="52" height="14" rx="4" fill="url(#brStampTop)" />
+          <rect x="38" y="68" width="44" height="7" rx="2" fill="#475569" />
+        </g>
       </svg>
     ),
   },
@@ -286,7 +330,7 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
     titleEn: 'Design & Web',
     accentTone: 'amber',
     renderIllustration: () => (
-      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 overflow-visible drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brScreenGrad" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#4c1d95" />
@@ -294,9 +338,9 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
           </linearGradient>
         </defs>
         <rect x="22" y="18" width="76" height="50" rx="6" fill="url(#brScreenGrad)" stroke="#f97316" strokeWidth="2" />
-        <rect x="28" y="25" width="26" height="36" rx="3" fill="#ea580c" opacity="0.9" />
-        <rect x="58" y="25" width="34" height="15" rx="3" fill="#f59e0b" />
-        <rect x="58" y="44" width="34" height="17" rx="3" fill="#334155" />
+        <rect x="28" y="25" width="26" height="36" rx="3" fill="#ea580c" opacity="0.9" className="cat-anim-ui-1" />
+        <rect x="58" y="25" width="34" height="15" rx="3" fill="#f59e0b" className="cat-anim-ui-2" />
+        <rect x="58" y="44" width="34" height="17" rx="3" fill="#334155" className="cat-anim-ui-3" />
         <path d="M52,68 L68,68 L72,80 L48,80 Z" fill="#64748b" />
         <rect x="40" y="80" width="40" height="4" rx="2" fill="#475569" />
       </svg>
@@ -373,9 +417,9 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
 
           <div
             ref={scrollRef}
-            className="flex items-stretch justify-start 2xl:justify-center gap-3.5 sm:gap-4 overflow-x-auto scrollbar-none py-1"
+            className="flex items-stretch justify-start 2xl:justify-center gap-3.5 sm:gap-4 overflow-x-auto scrollbar-none py-2"
           >
-            {configuredQuickItems.map((item) => {
+            {configuredQuickItems.map((item, idx) => {
               const label = isAr ? item.titleAr : lang === 'en' ? item.titleEn : item.titleTr;
               return (
                 <a
@@ -386,9 +430,10 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
                     e.preventDefault();
                     onCategoryClick(item.targetCatId);
                   }}
-                  className="group/tile relative shrink-0 w-32 sm:w-36 md:w-40 rounded-2xl bg-[#fafafa] hover:bg-white border border-zinc-200/90 hover:border-orange-500/70 flex flex-col items-center justify-between px-3 py-4 transition-all duration-180 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer no-underline"
+                  style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
+                  className="cat-tile cat-tile-animate-in group/tile relative shrink-0 w-32 sm:w-36 md:w-40 rounded-2xl bg-[#fafafa] hover:bg-white border border-zinc-200/90 hover:border-orange-500/70 flex flex-col items-center justify-between px-3 py-4 overflow-hidden cursor-pointer no-underline"
                 >
-                  <div className="flex-1 flex items-center justify-center w-full mb-2.5 group-hover/tile:scale-105 transition-transform duration-200">
+                  <div className="cat-svg-stage flex-1 flex items-center justify-center w-full mb-2.5 group-hover/tile:scale-105 transition-transform duration-200">
                     {item.customImageUrl ? (
                       <img
                         src={getOptimizedImageUrl(item.customImageUrl, { width: 220, quality: 'auto', format: 'auto' })}
@@ -409,6 +454,10 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
                   <span className="text-xs font-semibold text-zinc-800 group-hover/tile:text-orange-600 text-center leading-snug transition-colors whitespace-nowrap">
                     {label}
                   </span>
+                  <span
+                    aria-hidden="true"
+                    className="cat-tile-accent-bar absolute bottom-0 inset-x-4 h-0.5 rounded-full bg-orange-500"
+                  />
                 </a>
               );
             })}
@@ -979,21 +1028,23 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
 
         {/* Centered Single Write-a-Review Button Below Reviews */}
         <div className="mt-6 flex justify-center">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="md"
             onClick={() => {
               setShowReviewForm((prev) => !prev);
               setReviewFeedback(null);
             }}
-            className="inline-flex items-center justify-center gap-2 bg-white hover:bg-orange-600 text-slate-800 hover:text-white border border-slate-300 hover:border-orange-600 font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+            className="hover:bg-orange-600 hover:text-white hover:border-orange-600"
           >
-            <i className={`fas ${showReviewForm ? 'fa-times' : 'fa-pen-to-square'} text-xs`}></i>
+            <i className={`fas ${showReviewForm ? 'fa-times' : 'fa-pen-to-square'} text-xs shrink-0`}></i>
             <span>
               {showReviewForm
                 ? pick('إغلاق نموذج التقييم', 'Formu Kapat', 'Close Review Form')
                 : pick('شاركنا تقييمك', 'Yorum Ekle', 'Write a Review')}
             </span>
-          </button>
+          </Button>
         </div>
 
         {/* Collapsible Live Review Submission Form */}
@@ -1013,19 +1064,20 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                 </p>
               </div>
               {!currentUser && (
-                <button
+                <Button
                   type="button"
+                  variant="dark"
+                  size="sm"
                   onClick={handleQuickGoogleLogin}
                   disabled={isSigningIn}
-                  className="inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
-                  <i className="fab fa-google text-amber-400"></i>
+                  <i className="fab fa-google text-amber-400 text-xs shrink-0"></i>
                   <span>
                     {isSigningIn
                       ? pick('جارٍ الدخول...', 'Giriş yapılıyor...', 'Signing in...')
                       : pick('تسجيل الدخول بحساب Google للتوثيق', 'Doğrulama için Google ile Giriş Yap', 'Sign in with Google to Post')}
                   </span>
-                </button>
+                </Button>
               )}
             </div>
 
@@ -1047,14 +1099,14 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     {pick('الاسم الكامل', 'Adınız Soyadınız', 'Full Name')} *
                   </label>
-                  <input
+                  <Input
                     type="text"
                     required
                     maxLength={120}
                     value={reviewName}
                     onChange={(e) => setReviewName(e.target.value)}
                     placeholder={pick('مثال: محمد العلي', 'Örn: Ahmet Demir', 'Your name')}
-                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none transition"
+                    className="bg-slate-50 focus:bg-white"
                   />
                 </div>
 
@@ -1062,13 +1114,13 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     {pick('اسم المشروع أو الشركة (اختياري)', 'İşletme / Şirket (İsteğe bağlı)', 'Business / Role (Optional)')}
                   </label>
-                  <input
+                  <Input
                     type="text"
                     maxLength={140}
                     value={reviewRole}
                     onChange={(e) => setReviewRole(e.target.value)}
                     placeholder={pick('مثال: مطعم / شركة عقارية', 'Örn: Kafe Sahibi - Mersin', 'e.g. Store Owner')}
-                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none transition"
+                    className="bg-slate-50 focus:bg-white"
                   />
                 </div>
 
@@ -1076,10 +1128,10 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     {pick('الخدمة أو المنتج', 'Alınan Hizmet / Ürün', 'Service / Product')}
                   </label>
-                  <select
+                  <Select
                     value={reviewService}
                     onChange={(e) => setReviewService(e.target.value)}
-                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none transition"
+                    className="bg-slate-50 focus:bg-white"
                   >
                     {SERVICE_REVIEW_OPTIONS.map((opt, i) => {
                       const label = isAr ? opt.ar : isEn ? opt.en : opt.tr;
@@ -1089,7 +1141,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                         </option>
                       );
                     })}
-                  </select>
+                  </Select>
                 </div>
               </div>
 
@@ -1130,7 +1182,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                     {reviewComment.length}/1500
                   </span>
                 </div>
-                <textarea
+                <Textarea
                   rows={3}
                   required
                   maxLength={1500}
@@ -1141,26 +1193,28 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                     'Baskı kalitesi, teslimat hızı ve hizmet deneyiminiz hakkında görüşlerinizi yazın...',
                     'Share honest feedback about print quality, colors, shipping speed, or service...'
                   )}
-                  className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl p-3.5 text-xs sm:text-sm text-slate-900 outline-none transition resize-y"
+                  className="bg-slate-50 focus:bg-white resize-y"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3">
-                <button
+              <div className="flex items-center justify-end gap-2.5">
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="md"
                   onClick={() => setShowReviewForm(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer"
                 >
                   {pick('إلغاء', 'İptal', 'Cancel')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
+                  variant="default"
+                  size="md"
                   disabled={isSubmittingReview || !currentUser}
-                  className="bg-orange-600 hover:bg-orange-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-2"
                 >
-                  <i className={`fas ${isSubmittingReview ? 'fa-spinner fa-spin' : 'fa-paper-plane'} text-xs`}></i>
+                  <i className={`fas ${isSubmittingReview ? 'fa-spinner fa-spin' : 'fa-paper-plane'} text-xs shrink-0`}></i>
                   <span>{pick('نشر التقييم الآن', 'Yorumu Yayınla', 'Publish Review')}</span>
-                </button>
+                </Button>
               </div>
             </form>
           </div>
@@ -1406,14 +1460,15 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   </p>
                 </div>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => setActiveTrustModal(null)}
                 aria-label={pick('إغلاق', 'Kapat', 'Close')}
-                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer shrink-0"
               >
                 <i className="fas fa-times text-xs"></i>
-              </button>
+              </Button>
             </div>
 
             <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-slate-50 border border-slate-200/80 rounded-xl p-4">
@@ -1427,23 +1482,25 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => setActiveTrustModal(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
               >
                 {pick('إغلاق', 'Kapat', 'Close')}
-              </button>
+              </Button>
               {setPage && (
-                <button
+                <Button
                   type="button"
+                  variant="default"
+                  size="sm"
                   onClick={() => navigateToPolicy(activeTrustModal.targetPage)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white transition cursor-pointer flex items-center gap-1.5"
                 >
                   <span>{pick(activeTrustModal.ctaAr, activeTrustModal.ctaTr, activeTrustModal.ctaEn)}</span>
-                  <i className={`fas fa-arrow-${isAr ? 'left' : 'right'} text-[10px]`}></i>
-                </button>
+                  <i className={`fas fa-arrow-${isAr ? 'left' : 'right'} text-xs shrink-0`}></i>
+                </Button>
               )}
             </div>
           </div>
@@ -1489,22 +1546,27 @@ const SummerOfferWidget: React.FC<{ lang: Lang; onExploreClick?: () => void; sit
 
         <div className="flex items-center gap-2 shrink-0">
           {onExploreClick && (
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={onExploreClick}
-              className="bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 font-black text-xs px-3.5 py-1.5 rounded-xl shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+              className="border-orange-200 text-orange-700 hover:bg-orange-50 hover:text-orange-800"
             >
               <span>{isAr ? 'استكشف العروض' : 'Fırsatları İncele'}</span>
-              <i className="fas fa-arrow-left text-[10px] rtl:rotate-0 ltr:rotate-180"></i>
-            </button>
+              <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs shrink-0`}></i>
+            </Button>
           )}
-          <button
+          <Button
             type="button"
+            variant="dark"
+            size="sm"
             onClick={() => window.dispatchEvent(new CustomEvent('alaa-open-ai-chat', { detail: { initialQuery: isAr ? 'استفسار عن خصم العرض' : 'İndirim hakkında bilgi' } }))}
-            className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs px-3.5 py-1.5 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+            className="bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-300"
           >
-            <i className="fas fa-headset text-sm"></i>
+            <i className="fas fa-headset text-xs shrink-0"></i>
             <span>{isAr ? 'استفسار مباشر' : 'Canlı Destek'}</span>
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -1804,10 +1866,10 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
                             e.preventDefault();
                             onViewAll();
                         }}
-                        className="inline-flex items-center justify-center gap-2 bg-white border border-zinc-300 text-zinc-900 px-5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm hover:bg-zinc-900 hover:text-white hover:border-zinc-900 transition-colors duration-150 cursor-pointer no-underline whitespace-nowrap shadow-2xs"
+                        className="inline-flex items-center justify-center gap-2 h-11 bg-white border border-zinc-300 text-zinc-900 px-5 rounded-xl font-bold text-xs sm:text-sm leading-none hover:bg-zinc-900 hover:text-white hover:border-zinc-900 transition-colors duration-150 cursor-pointer no-underline whitespace-nowrap shadow-2xs"
                     >
                         <span>{lang === 'ar' ? 'عرض كل المنتجات' : lang === 'en' ? 'View All Products' : 'Tüm Ürünleri Gör'}</span>
-                        <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs shrink-0`}></i>
                     </a>
                 </div>
             </div>

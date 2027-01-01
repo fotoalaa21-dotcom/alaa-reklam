@@ -303,6 +303,9 @@ export function registerPublicSeoRoutes(app: express.Express, ctx: ServerContext
 
   // Lightweight 60-minute in-memory cache for SEO catalog (reuses shared serverCatalogCache with 0 redundant product scans)
   let seoCatalogCache: { expiresAt: number; products: Product[]; gscToken: string } | null = null;
+  const invalidateSeoCatalogCache = () => {
+    seoCatalogCache = null;
+  };
   const getCachedSeoCatalog = async (): Promise<{ products: Product[]; gscToken: string }> => {
     const now = Date.now();
     if (seoCatalogCache && seoCatalogCache.expiresAt > now) {
@@ -532,4 +535,5 @@ export function registerPublicSeoRoutes(app: express.Express, ctx: ServerContext
   });
 
   ctx.getCachedSeoCatalog = getCachedSeoCatalog;
+  ctx.invalidateSeoCatalogCache = invalidateSeoCatalogCache;
 }

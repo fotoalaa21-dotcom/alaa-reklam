@@ -33,11 +33,9 @@ import {
   isFreeTrialVariant,
 } from '../utils/digitalSubscription';
 import {
-  saveActivityLogToFirestore,
   purgeProductsAndSetupMasterTemplate,
   purgeAllProductsCompletely
 } from '../adminFirebaseService';
-import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { detectNeedsLocalization, localizeAndProofreadBatch, LocalizableProductPayload } from '../utils/productLocalizationAI';
 import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
@@ -1550,22 +1548,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
           variantsCount: vCount
         };
       });
-
-      // Commit Audit Log to Firestore
-      const currentUser = auth.currentUser;
-      const logDetailsAr = `استيراد كتالوج منتجات من ملف إكسل (${uploadedFileName || 'ملف إكسل'}): تم اعتماد ونشر ${prodsToSave.length} منتج رئيسي (${attachedVariantsCount} متغير، بإجمالي ${rowsToCommit.length} صف) بنجاح. تم التعامل مع ${duplicatesHandled.length} كود مكرر بمعرفات مستقلة.`;
-      const logDetailsTr = `Excel ürün kataloğu içe aktarımı (${uploadedFileName || 'Excel Dosyası'}): ${prodsToSave.length} ana ürün (${attachedVariantsCount} varyant, toplam ${rowsToCommit.length} satır) başarıyla yayınlandı.`;
-
-      await saveActivityLogToFirestore({
-        id: `audit_import_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        adminEmail: currentUser?.email || 'admin@alaareklam.com',
-        userName: currentUser?.displayName || 'مدير النظام (Admin)',
-        actionType: 'excel_product_import',
-        targetId: 'catalog_products',
-        detailsAr: logDetailsAr,
-        detailsTr: logDetailsTr,
-        timestamp: new Date().toISOString()
-      }).catch(err => console.warn('Audit log write error:', err));
 
       // Fire global dispatch event
       window.dispatchEvent(

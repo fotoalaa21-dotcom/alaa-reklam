@@ -8,6 +8,7 @@ import { calculateCommercialShipping, useCommercialSettings } from '../utils/com
 import { recalculateOrderSecurity, calculateSecureCouponDiscount } from '../utils/priceSecurity';
 import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
 import { formatUnitsLtr, getProductName } from '../translations';
+import { Button, Input } from './ui';
 
 interface CartPageProps {
   lang: Lang;
@@ -465,14 +466,16 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
               </p>
             </div>
           </div>
-          <button
+          <Button
             type="button"
+            size="md"
+            variant="default"
             onClick={() => setPage('profile')}
-            className="w-full sm:w-auto px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl shadow-2xs transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap flex items-center justify-center gap-2"
+            className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 border-amber-600"
           >
-            <i className="fas fa-sign-in-alt"></i>
+            <i className="fas fa-sign-in-alt text-xs"></i>
             <span>{isAr ? 'تسجيل الدخول / حساب جديد' : 'Giriş Yap / Kaydol'}</span>
-          </button>
+          </Button>
         </div>
       )}
       
@@ -484,17 +487,18 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
         {/* Share Button */}
         {cart.length > 0 && (
-          <button 
+          <Button
             type="button"
+            size="icon-sm"
+            variant="secondary"
             onClick={() => {
               setShareSelectedIds(cart.map(i => i.id));
               setShowShareModal(true);
             }}
-            className="w-9 h-9 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition cursor-pointer"
             title={isAr ? 'مشاركة السلة' : 'Sepeti Paylaş'}
           >
             <i className="fas fa-share-alt text-sm text-zinc-700"></i>
-          </button>
+          </Button>
         )}
       </div>
 
@@ -608,13 +612,16 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                     ? 'تصفح الكتالوج واختر المطبوعات أو اللوحات الإعلانية المناسبة لمشروعك.' 
                     : 'Kataloğumuzu inceleyerek işletmenize uygun baskı, etiket veya tabela ürününü seçebilirsiniz.'}
                 </p>
-                <button 
-                  onClick={() => setPage('shop')} 
-                  className="mt-5 bg-zinc-950 hover:bg-orange-600 text-white font-bold text-xs px-6 py-3 rounded-xl transition cursor-pointer inline-flex items-center gap-2"
+                <Button
+                  type="button"
+                  size="md"
+                  variant="dark"
+                  onClick={() => setPage('shop')}
+                  className="mt-5 hover:bg-orange-600 hover:border-orange-600"
                 >
                   <span>{isAr ? 'تصفح كافة الأقسام والمنتجات' : 'Tüm Ürünleri İncele'}</span>
-                  <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[11px]`}></i>
-                </button>
+                  <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
+                </Button>
               </div>
             ) : (
               <div className="space-y-3">
@@ -824,7 +831,10 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
         {/* RIGHT COLUMN: Order Summary & Coupon (Hidden on Mobile, Visible on Desktop md+) */}
         <div className="hidden md:block space-y-6">
-          <div className="bg-[#fafafa] rounded-2xl border border-zinc-200 p-5 sm:p-6 sticky top-24 text-start">
+          <div
+            className="bg-[#fafafa] rounded-2xl border border-zinc-200 p-5 sm:p-6 sticky text-start"
+            style={{ top: '16px' }}
+          >
             <h2 className="text-base font-extrabold text-zinc-950 border-b border-zinc-200 pb-3 mb-4">
               {isAr ? 'ملخص الفاتورة والطلب' : 'Sipariş Özeti'}
             </h2>
@@ -863,14 +873,16 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
             {cart.length > 0 && (
               <div className="mb-6 font-sans">
                 {!showCouponInput && !discountAmount ? (
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="outline"
                     onClick={() => setShowCouponInput(true)}
-                    className="w-full bg-white hover:bg-zinc-50 border border-zinc-200 hover:border-zinc-300 rounded-xl py-2.5 px-4 text-center transition flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-900 hover:text-orange-600 cursor-pointer"
+                    className="w-full"
                   >
                     <span className="text-sm font-bold">+</span>
                     <span>{isAr ? 'أدخل رمز الخصم' : 'İndirim Kuponu Gir'}</span>
-                  </button>
+                  </Button>
                 ) : (
                   <form onSubmit={handleApplyCoupon} className="bg-white border border-zinc-200 rounded-xl p-3 space-y-2">
                     <div className="flex justify-between items-center">
@@ -883,25 +895,28 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                           setShowCouponInput(false);
                           setCouponError('');
                         }}
-                        className="text-[10px] text-zinc-400 hover:text-zinc-700 font-bold"
+                        className="text-[10px] text-zinc-400 hover:text-zinc-700 font-bold cursor-pointer"
                       >
                         {isAr ? 'إغلاق ✕' : 'Kapat ✕'}
                       </button>
                     </div>
-                    <div className="flex gap-2">
-                      <input 
-                        type="text" 
+                    <div className="flex items-stretch gap-2">
+                      <Input
+                        type="text"
+                        controlSize="sm"
                         value={couponCode}
                         onChange={(e) => setCouponCode(e.target.value)}
                         placeholder={isAr ? "أدخل رمز الخصم" : "Kupon kodunu girin"}
-                        className="flex-1 text-xs rounded-xl bg-[#fafafa] border border-zinc-200 px-3 py-2.5 focus:border-zinc-900 outline-none uppercase font-bold text-zinc-900 placeholder:text-zinc-400"
+                        className="flex-1 uppercase font-bold"
                       />
-                      <button 
+                      <Button
                         type="submit"
-                        className="bg-zinc-950 hover:bg-orange-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
+                        size="sm"
+                        variant="dark"
+                        className="hover:bg-orange-600 hover:border-orange-600"
                       >
                         {isAr ? 'تطبيق' : 'Uygula'}
-                      </button>
+                      </Button>
                     </div>
                     {couponError && <p className="text-[10px] text-red-600 font-bold mt-1">{couponError}</p>}
                     {couponSuccess && <p className="text-[10px] text-emerald-600 font-bold mt-1">{couponSuccess}</p>}
@@ -913,21 +928,27 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
             {/* Desktop Action Button */}
             {cart.length > 0 ? (
               <div className="space-y-3 font-sans">
-                <button 
+                <Button
+                  type="button"
+                  size="lg"
+                  variant="default"
                   onClick={handleProceedToCheckout}
-                  className="w-full bg-orange-600 hover:bg-orange-700 text-white py-3.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2.5 transition active:scale-95 cursor-pointer"
+                  className="w-full"
                 >
                   <span>{isAr ? 'متابعة وإتمام الدفع' : 'Ödeme Yap'}</span>
                   <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
-                </button>
+                </Button>
               </div>
             ) : (
-              <button 
+              <Button
+                type="button"
+                size="md"
+                variant="secondary"
                 onClick={() => setPage('shop')}
-                className="w-full bg-zinc-200 hover:bg-zinc-300 text-zinc-800 py-3 rounded-xl font-bold text-xs transition"
+                className="w-full"
               >
                 {isAr ? 'أضف منتجات للتفعيل' : 'Ödeme için Ürün Ekleyin'}
-              </button>
+              </Button>
             )}
 
           </div>

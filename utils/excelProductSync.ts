@@ -15,9 +15,6 @@ import {
 import { lookupDynamicCategoryAlias } from './categoryTreeSync';
 import { getProductSubFolderTitleAr } from './productFolderGrouping';
 
-export const DEFAULT_GOOGLE_SHEET_ID = '';
-export const DEFAULT_GOOGLE_SHEET_URL = '';
-
 import {
   normalizeCategoryCompareText,
   extractCategoryTokens,

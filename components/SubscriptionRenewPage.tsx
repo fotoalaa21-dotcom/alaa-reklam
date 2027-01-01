@@ -150,14 +150,17 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white py-10 px-4 flex flex-col justify-center items-center font-sans antialiased relative">
+    <div className="flex-1 min-h-[calc(100dvh-var(--header-height,148px))] bg-slate-900 text-white py-10 px-4 flex flex-col justify-center items-center font-sans antialiased relative">
       {/* Toast Alert */}
       {toastMessage && (
-        <div className={`fixed top-5 z-50 px-5 py-3 rounded-2xl shadow-2xl text-xs font-bold flex items-center gap-2 border animate-in fade-in slide-in-from-top-4 ${
-          toastType === 'success' 
-            ? 'bg-emerald-950 border-emerald-500 text-emerald-300' 
-            : 'bg-rose-950 border-rose-500 text-rose-300'
-        }`}>
+        <div
+          className={`fixed z-[200] px-5 py-3 rounded-2xl shadow-2xl text-xs font-bold flex items-center gap-2 border animate-in fade-in slide-in-from-top-4 ${
+            toastType === 'success' 
+              ? 'bg-emerald-950 border-emerald-500 text-emerald-300' 
+              : 'bg-rose-950 border-rose-500 text-rose-300'
+          }`}
+          style={{ top: '16px' }}
+        >
           <i className={toastType === 'success' ? 'fas fa-check-circle' : 'fas fa-exclamation-triangle'}></i>
           <span>{toastMessage}</span>
         </div>
@@ -320,7 +323,7 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
 
                 <form onSubmit={handleSubmitRequest} className="space-y-4">
                   <div>
-                    <label className="text-[11px] text-slate-300 font-bold block mb-1">
+                    <label className="text-xs text-slate-300 font-bold block mb-1.5">
                       {isAr ? 'معرّف المطعم أو اسم الموقع الفرعي' : 'Restoran Kimliği / Alt Site Adı'}
                     </label>
                     <input 
@@ -329,12 +332,12 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                       placeholder={isAr ? "مثال: my-restaurant" : "Örnek: my-restaurant"}
                       value={restaurantId}
                       onChange={(e) => setRestaurantId(e.target.value)}
-                      className="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                      className="w-full h-11 bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-slate-300 font-bold block mb-1">
+                    <label className="text-xs text-slate-300 font-bold block mb-1.5">
                       {isAr ? 'البريد الإلكتروني للتواصل وتأكيد التفعيل' : 'E-posta Adresi'}
                     </label>
                     <input 
@@ -343,19 +346,19 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                       placeholder="email@example.com"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                      className="w-full h-11 bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
                     />
                   </div>
 
                   {/* Summary & Price */}
-                  <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-1 mt-4">
+                  <div className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1 mt-4">
                     <div className="flex justify-between text-xs text-slate-400">
                       <span>{isAr ? 'الباقة المختارة:' : 'Seçilen Plan:'}</span>
                       <span className="font-bold text-white">{isAr ? currentPlan.nameAr : currentPlan.nameTr}</span>
                     </div>
                     <div className="flex justify-between items-baseline pt-2 border-t border-slate-800">
-                      <span className="text-xs font-black text-slate-300">{isAr ? 'قيمة الاشتراك المتوقعة:' : 'Yenileme Ücreti:'}</span>
-                      <span className="text-xl font-black text-emerald-400 font-mono">
+                      <span className="text-xs font-bold text-slate-300">{isAr ? 'قيمة الاشتراك المتوقعة:' : 'Yenileme Ücreti:'}</span>
+                      <span className="text-xl font-extrabold text-emerald-400 font-mono">
                         {displayPrice()}
                       </span>
                     </div>
@@ -364,19 +367,20 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                   {/* Submit Button */}
                   <Button
                     type="submit"
+                    size="lg"
                     disabled={isProcessing}
-                    className="w-full mt-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black py-3 rounded-xl shadow-lg shadow-blue-500/20 transition duration-200 cursor-pointer text-sm"
+                    className="w-full mt-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 border-blue-600 text-white shadow-sm"
                   >
                     {isProcessing ? (
-                      <span className="flex items-center gap-2">
-                        <i className="fas fa-spinner fa-spin"></i>
+                      <>
+                        <i className="fas fa-spinner fa-spin text-xs"></i>
                         <span>{isAr ? 'جاري إرسال الطلب...' : 'Talep Gönderiliyor...'}</span>
-                      </span>
+                      </>
                     ) : (
-                      <span className="flex items-center gap-2">
+                      <>
                         <i className="fas fa-paper-plane text-xs"></i>
                         <span>{isAr ? 'إرسال طلب التجديد' : 'Yenileme Talebini Gönder'}</span>
-                      </span>
+                      </>
                     )}
                   </Button>
                 </form>

@@ -4,7 +4,7 @@ import { Button } from './ui/button';
 import { DEFAULT_SITE_CONFIG } from '../firebaseService';
 import { t, tr } from '../translations';
 import { resolveTopAnnouncementBar } from '../utils/seasonalPromoEngine';
-import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 
 const DEFAULT_HERO_SHOWCASE_IMAGES = [
   'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
@@ -140,6 +140,7 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategory
     return {
       id: cfg?.id || `hero-card-${idx + 1}`,
       image: getOptimizedImageUrl(rawImg, { width: 800, quality: 'auto', format: 'auto' }),
+      srcSet: getResponsiveImageSrcSet(rawImg, [360, 560, 800], { crop: 'limit' }),
       title: isAr
         ? (cfg?.titleAr || t(fk.title, lang))
         : isEn
@@ -152,7 +153,8 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategory
         : (cfg?.descTr || t(fk.desc, lang)),
       targetCatId: typeof cfg?.targetCatId === 'number' ? cfg.targetCatId : fallbackCards[idx]?.targetCatId,
       linkPage: cfg?.linkPage || 'shop',
-      eager: idx === 0,
+      isLcp: idx === 0,
+      eager: idx < 2,
     };
   });
 
@@ -230,19 +232,22 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategory
               </div>
 
               {/* Action Pair — Single Dominant Focal CTA + Crisp Secondary */}
-              <div className="flex flex-col sm:flex-row gap-3 justify-center lg:justify-start pt-1">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 justify-center lg:justify-start pt-1">
                 <Button
+                  type="button"
                   size="lg"
+                  variant="default"
                   onClick={() => setPage('shop')}
-                  className="bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-sm cursor-pointer rounded-xl px-6 py-3 h-auto text-sm flex items-center justify-center gap-2 whitespace-nowrap transition-colors duration-150"
+                  className="w-full sm:w-auto"
                 >
                   <span>{primaryBtnText}</span>
                   <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`} />
                 </Button>
 
                 <Button
-                  size="lg"
                   type="button"
+                  size="lg"
+                  variant="outline"
                   onClick={() => {
                     if (onOpenQuoteModal) {
                       onOpenQuoteModal();
@@ -254,7 +259,7 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategory
                       );
                     }
                   }}
-                  className="bg-white hover:bg-zinc-100 text-zinc-900 font-semibold border border-zinc-300 cursor-pointer rounded-xl px-6 py-3 h-auto text-sm flex items-center justify-center gap-2 transition-colors duration-150 whitespace-nowrap"
+                  className="w-full sm:w-auto border-zinc-300"
                 >
                   <span>{secondaryBtnText}</span>
                 </Button>
@@ -303,10 +308,12 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategory
                   >
                     <img
                       src={card.image}
+                      srcSet={card.srcSet}
+                      sizes={card.srcSet ? '(max-width: 640px) 46vw, (max-width: 1024px) 45vw, 28vw' : undefined}
                       alt={card.title}
                       width={800}
                       height={600}
-                      fetchPriority={card.eager ? 'high' : 'auto'}
+                      fetchPriority={card.isLcp ? 'high' : 'auto'}
                       className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
                       loading={card.eager ? 'eager' : 'lazy'}
                       decoding="async"

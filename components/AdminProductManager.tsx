@@ -60,6 +60,9 @@ const AdminBadgesAdvisorModal = React.lazy(() =>
 const AdminCatalogPromptStudioModal = React.lazy(() =>
   import('./AdminCatalogPromptStudioModal').then((m) => ({ default: m.AdminCatalogPromptStudioModal }))
 );
+const AdminBrokenImagesModal = React.lazy(() =>
+  import('./AdminBrokenImagesModal').then((m) => ({ default: m.AdminBrokenImagesModal }))
+);
 
 export interface ProductFinancialAnalysis {
   sellingPrice: number; // Column J
@@ -639,6 +642,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formMarketingBadges, setFormMarketingBadges] = useState('');
   const [isBadgesAdvisorOpen, setIsBadgesAdvisorOpen] = useState(false);
   const [isCatalogPromptStudioOpen, setIsCatalogPromptStudioOpen] = useState(false);
+  const [isBrokenImagesOpen, setIsBrokenImagesOpen] = useState(false);
   const [formHasDesignTemplate, setFormHasDesignTemplate] = useState(false);
   const [formDesignTemplateUrl, setFormDesignTemplateUrl] = useState('');
   const [formDemoUrl, setFormDemoUrl] = useState('');
@@ -5938,6 +5942,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <i className="fas fa-comments text-amber-400 text-[10px]"></i>
                 <span>{lang === 'ar' ? 'مصلّح بالبرومبت' : 'AI Katalog'}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setIsBrokenImagesOpen(true)}
+                className="h-9 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition shadow-2xs"
+                title={lang === 'ar' ? 'فحص فوري عند الطلب لاكتشاف المنتجات بلا صورة أو ذات الروابط المعطلة (صفر قراءات إضافية)' : 'Eksik veya bozuk ürün görsellerini anında tara'}
+              >
+                <i className="fas fa-image text-rose-100 text-[10px]"></i>
+                <span>{lang === 'ar' ? 'فحص الصور المعطلة' : 'Bozuk Görseller'}</span>
+              </button>
             </div>
           )}
         </div>
@@ -7798,6 +7812,19 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               setProducts(updated);
             }}
             showToast={showToast}
+          />
+        </React.Suspense>
+      )}
+
+      {/* On-Demand Broken / Missing Product Images Checker Modal */}
+      {isBrokenImagesOpen && (
+        <React.Suspense fallback={null}>
+          <AdminBrokenImagesModal
+            isOpen={isBrokenImagesOpen}
+            onClose={() => setIsBrokenImagesOpen(false)}
+            products={products}
+            lang={lang}
+            onEditProduct={(prod) => handleOpenEditor(prod)}
           />
         </React.Suspense>
       )}

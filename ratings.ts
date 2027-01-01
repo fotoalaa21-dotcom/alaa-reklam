@@ -1944,14 +1944,6 @@ function buildCuratedProductReviews(
 }
 
 /**
- * Authentic Reviews Policy:
- * Hardcoded storefront testimonials are disabled so only genuine Firestore customer reviews appear.
- */
-export function getCuratedStoreTestimonials(_lang: Lang = 'ar'): StoreTestimonialItem[] {
-  return [];
-}
-
-/**
  * Generates an optional, Admin-triggered starter set of product-matched & storefront reviews
  * so the store owner can explicitly register them into their own Firestore `productReviews`
  * collection and retain full edit/delete control from AdminDashboard -> Reviews Manager.

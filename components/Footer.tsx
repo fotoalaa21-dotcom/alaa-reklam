@@ -69,6 +69,8 @@ const Footer: React.FC<FooterProps> = ({ lang, setPage, setSelectedCategory, sit
                 src={siteConfig?.hero?.siteLogoUrl?.trim() || '/assets/brand/alaa_brand_icon.jpg?v=2'}
                 alt="ALAA REKLAM MATBAA"
                 referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 className="w-9 h-9 rounded-xl object-cover border border-slate-200 shadow-xs shrink-0"
               />
               <span className="text-base font-extrabold tracking-tight text-zinc-950">
@@ -121,7 +123,7 @@ const Footer: React.FC<FooterProps> = ({ lang, setPage, setSelectedCategory, sit
                   title="Facebook"
                   aria-label="Facebook"
                 >
-                  <i className="fab fa-facebook-f text-xs"></i>
+                  <i className="fab fa-facebook-f text-sm"></i>
                 </a>
               )}
               {tiktokUrl && (
@@ -133,7 +135,7 @@ const Footer: React.FC<FooterProps> = ({ lang, setPage, setSelectedCategory, sit
                   title="TikTok"
                   aria-label="TikTok"
                 >
-                  <i className="fab fa-tiktok text-xs"></i>
+                  <i className="fab fa-tiktok text-sm"></i>
                 </a>
               )}
               <a
@@ -147,7 +149,7 @@ const Footer: React.FC<FooterProps> = ({ lang, setPage, setSelectedCategory, sit
                 title={lang === 'ar' ? 'الدعم المباشر' : lang === 'en' ? 'Support' : 'Canlı Destek'}
                 aria-label={lang === 'ar' ? 'الدعم المباشر' : lang === 'en' ? 'Support' : 'Canlı Destek'}
               >
-                <i className="fas fa-headset text-xs"></i>
+                <i className="fas fa-headset text-sm"></i>
               </a>
             </div>
           </div>

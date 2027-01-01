@@ -8,6 +8,7 @@ import { trackUserBehavior } from '../recommendationEngine';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import { motion } from 'motion/react';
 import SEOHelmet from './SEOHelmet';
+import { Button, Textarea } from './ui';
 import { getOptimizedImageUrl, uploadToCloudinary } from '../utils/cloudinary';
 import {
   ALLOWED_ATTACHMENT_ACCEPT,
@@ -2000,31 +2001,33 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => toggleFavorite(product.id)}
-                  className="h-11 sm:h-12 w-11 sm:w-12 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-500 flex items-center justify-center transition active:scale-95 shrink-0 shadow-xs cursor-pointer"
+                  className="h-11 sm:h-12 w-11 sm:w-12 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-500 inline-flex items-center justify-center transition active:scale-95 shrink-0 shadow-xs cursor-pointer"
                   title={tr3('إضافة للمفضلة', 'Favorilere Ekle', 'Add to Favorites')}
                 >
-                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-base sm:text-lg transition-transform`}></i>
+                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-base shrink-0 transition-transform`}></i>
                 </button>
               )}
 
               {/* Add to Cart */}
-              <button 
+              <button
+                type="button"
                 onClick={handleAddToCart}
-                className="flex-1 h-11 sm:h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm active:scale-95 cursor-pointer"
+                className="flex-1 h-11 sm:h-12 px-4 rounded-xl font-bold leading-none whitespace-nowrap inline-flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm active:scale-95 cursor-pointer"
               >
-                <i className="fas fa-shopping-cart text-xs sm:text-sm"></i>
+                <i className="fas fa-shopping-cart text-xs sm:text-sm shrink-0"></i>
                 <span>{tr3('أضف إلى السلة', 'Sepete Ekle', 'Add to Cart')}</span>
               </button>
 
               {/* Buy Now (Direct Checkout) */}
-              <button 
+              <button
+                type="button"
                 onClick={handleBuyNow}
-                className="flex-1 h-11 sm:h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 shadow-xs hover:shadow-md transition bg-orange-50 hover:bg-orange-100 text-orange-700 border-2 border-orange-500 text-xs sm:text-sm active:scale-95 cursor-pointer"
+                className="flex-1 h-11 sm:h-12 px-4 rounded-xl font-bold leading-none whitespace-nowrap inline-flex items-center justify-center gap-2 shadow-xs hover:shadow-md transition bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-500 text-xs sm:text-sm active:scale-95 cursor-pointer"
               >
-                <i className="fas fa-bolt text-xs sm:text-sm text-orange-600"></i>
+                <i className="fas fa-bolt text-xs sm:text-sm text-orange-600 shrink-0"></i>
                 <span>{tr3('اشتري الآن', 'Hemen Satın Al', 'Buy Now')}</span>
                 {totalPrice !== null && (
-                  <span className="font-mono bg-orange-600/10 text-orange-800 px-2 py-0.5 rounded-lg text-xs font-bold me-0.5" dir="ltr">
+                  <span className="font-mono bg-orange-600/10 text-orange-800 px-2 py-0.5 rounded-lg text-xs font-bold me-0.5 shrink-0" dir="ltr">
                     {totalPrice.toLocaleString('en-US')} TL
                   </span>
                 )}
@@ -2102,11 +2105,11 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-start relative overflow-hidden space-y-4"
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-start relative overflow-hidden space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-orange-500 to-amber-500 text-white flex items-center justify-center text-lg font-black shadow-md">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white flex items-center justify-center text-base font-black shadow-md shrink-0">
                   <i className="fas fa-user-shield"></i>
                 </div>
                 <div>
@@ -2118,22 +2121,24 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </p>
                 </div>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => {
                   setIsAskManagerOpen(false);
                   setManagerQuestionSent(false);
                   setManagerQuestionText('');
                 }}
-                className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition cursor-pointer"
+                aria-label={tr3('إغلاق', 'Kapat', 'Close')}
               >
-                <i className="fas fa-times"></i>
-              </button>
+                <i className="fas fa-times text-sm"></i>
+              </Button>
             </div>
 
             {managerQuestionSent ? (
               <div className="py-6 text-center space-y-3">
-                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto shadow-inner">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto shadow-inner">
                   <i className="fas fa-check-circle"></i>
                 </div>
                 <h4 className="font-black text-base text-slate-800">
@@ -2146,21 +2151,23 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     'Our team will respond to your inquiry shortly.'
                   )}
                 </p>
-                <button
+                <Button
                   type="button"
+                  variant="default"
+                  size="md"
                   onClick={() => {
                     setIsAskManagerOpen(false);
                     setManagerQuestionSent(false);
                     setManagerQuestionText('');
                   }}
-                  className="bg-orange-500 hover:bg-orange-600 text-white font-black text-xs px-6 py-2.5 rounded-xl transition cursor-pointer mt-2 shadow-sm"
+                  className="mt-2 min-w-[140px]"
                 >
                   {tr3('موافق', 'Tamam', 'OK')}
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="bg-amber-50 border border-amber-200/80 p-3 rounded-2xl flex items-start gap-2.5">
+                <div className="bg-amber-50 border border-amber-200/80 p-3 rounded-xl flex items-start gap-2.5">
                   <i className="fas fa-info-circle text-amber-600 text-sm shrink-0 mt-0.5"></i>
                   <p className="text-xs text-amber-900 font-medium leading-relaxed">
                     {tr3(
@@ -2171,24 +2178,27 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </p>
                 </div>
 
-                <textarea
+                <Textarea
                   value={managerQuestionText}
                   onChange={(e) => setManagerQuestionText(e.target.value)}
                   placeholder={tr3('اكتب سؤالك هنا...', 'Sorunuzu buraya yazın...', 'Write your question here...')}
                   rows={4}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-800 focus:outline-none focus:border-orange-500 transition resize-none"
+                  className="bg-slate-50 resize-none"
                 />
 
                 <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => setIsAskManagerOpen(false)}
-                    className="px-4 py-2 bg-slate-100 text-slate-600 font-black text-xs rounded-xl hover:bg-slate-200 transition cursor-pointer"
                   >
                     {tr3('إلغاء', 'İptal', 'Cancel')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="default"
+                    size="sm"
                     disabled={!managerQuestionText.trim() || isSendingManagerQuestion}
                     onClick={async () => {
                       if (!managerQuestionText.trim()) return;
@@ -2211,11 +2221,10 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         setIsSendingManagerQuestion(false);
                       }
                     }}
-                    className="px-5 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5"
                   >
-                    <i className="fas fa-paper-plane text-xs"></i>
+                    <i className="fas fa-paper-plane text-xs shrink-0"></i>
                     <span>{tr3('إرسال للمدير', 'Yöneticiye Gönder', 'Send to Manager')}</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}

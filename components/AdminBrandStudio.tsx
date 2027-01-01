@@ -10576,6 +10576,8 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
                           <img
                             src={item.clientPhotoUrl}
                             alt={item.sku}
+                            loading="lazy"
+                            decoding="async"
                             className="w-20 h-20 rounded-lg object-cover border border-slate-300 bg-white"
                           />
                         </a>
@@ -10585,6 +10587,8 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
                           <img
                             src={item.alaaPhotoUrl}
                             alt={`${item.sku} ALAA`}
+                            loading="lazy"
+                            decoding="async"
                             className="w-20 h-20 rounded-lg object-cover border-2 border-[#5E239D] bg-white"
                           />
                         </a>
@@ -10642,6 +10646,8 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
                 src="/assets/brand/alaa_logo_dark.jpg?v=royal"
                 alt="Official ALAA REKLAM MATBAA Dark Logo"
                 referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 className="max-h-full max-w-full object-contain"
               />
             </div>
@@ -10650,6 +10656,8 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
                 src="/assets/brand/alaa_logo_light.jpg?v=royal"
                 alt="Official ALAA REKLAM MATBAA Light Logo"
                 referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 className="max-h-full max-w-full object-contain"
               />
             </div>
@@ -10773,6 +10781,8 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
                             src={asset.imageUrl}
                             alt={isAr ? asset.titleAr : asset.titleTr}
                             referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
                             className="max-h-full max-w-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-[1.02]"
                           />
                           {asset.productId && (

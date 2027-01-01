@@ -1,13 +1,77 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDraggableScroll } from '../hooks/useDraggableScroll';
-import { Lang, SubsiteSyncConfig, SubsiteConnectionItem } from '../types';
+import { Lang, SubsiteSyncConfig } from '../types';
 import {
   getSubsiteSyncFromFirestore,
   saveSubsiteSyncToFirestore,
-  listenToSubsiteSync,
   DEFAULT_SUBSITE_SYNC_CONFIG
 } from '../adminFirebaseService';
 import { authFetch } from '../utils/authFetch';
+
+type ComputedSubscriptionStatus = 'active' | 'expiring_soon' | 'expired' | 'unknown';
+
+interface SubsiteHealthSnapshot {
+  serverOk: boolean | null;
+  serverCheckedAt: string | null;
+  serverHttpStatus: number | null;
+  serverLatencyMs: number | null;
+  serverCheckSource: string | null;
+  dbOk: boolean | null;
+  dbCheckedAt: string | null;
+  operationsOk: boolean | null;
+  operationsCheckedAt: string | null;
+  lastActivityAt: string | null;
+  lastEventType: string | null;
+  lastContactAt: string | null;
+  lastHeartbeatAt: string | null;
+  syncStatus: 'ok' | 'failed' | 'unknown';
+  notificationStatus: 'ok' | 'failed' | 'unmeasured';
+}
+
+interface SubsiteDailyStatsSnapshot {
+  date: string;
+  orders: number;
+  bookings: number;
+  errors: number;
+  syncFailures: number;
+}
+
+interface RegistrySubsite {
+  id: string;
+  name: string;
+  origin: string;
+  restaurantId: string;
+  keyLast4?: string;
+  status: 'active' | 'disabled';
+  createdAt?: string;
+  subscriptionPlan?: string;
+  subscriptionEndDate?: string;
+  lastRenewedAt?: string;
+  latestInvoiceNumber?: string;
+  latestPaidAmount?: number;
+  currency?: string;
+  allowCatalogSync?: boolean;
+  subscriptionStatus: ComputedSubscriptionStatus;
+  daysRemaining: number | null;
+  health?: SubsiteHealthSnapshot;
+  dailyStats?: SubsiteDailyStatsSnapshot;
+}
+
+interface SubscriptionCounts {
+  total: number;
+  active: number;
+  expiring_soon: number;
+  expired: number;
+  unknown: number;
+}
+
+const EMPTY_SUBSITE_COUNTS: SubscriptionCounts = {
+  total: 0,
+  active: 0,
+  expiring_soon: 0,
+  expired: 0,
+  unknown: 0,
+};
 
 interface SubsiteSyncSettingsProps {
   lang: Lang;
@@ -23,6 +87,23 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   const isAr = lang === 'ar';
   const subsiteTabsRef = useDraggableScroll<HTMLDivElement>();
 
+  // Live registry state (single source of truth: GET /api/admin/subsites)
+  const [registrySubsites, setRegistrySubsites] = useState<RegistrySubsite[]>([]);
+  const [subsitesCounts, setSubsitesCounts] = useState<SubscriptionCounts>(EMPTY_SUBSITE_COUNTS);
+  const [subsitesStale, setSubsitesStale] = useState<boolean>(false);
+  const [subsitesLastUpdated, setSubsitesLastUpdated] = useState<string | null>(null);
+  const [loadingSubsites, setLoadingSubsites] = useState<boolean>(true);
+  const [subsitesFetchError, setSubsitesFetchError] = useState<string | null>(null);
+  const [busySubsiteId, setBusySubsiteId] = useState<string | null>(null);
+  const [isSendingTestAlert, setIsSendingTestAlert] = useState<boolean>(false);
+
+  // One-time rawKey display modal (cleared immediately on close)
+  const [oneTimeKeyModal, setOneTimeKeyModal] = useState<{
+    subsiteName: string;
+    rawKey: string;
+    action: 'created' | 'regenerated';
+  } | null>(null);
+
   // State for subsite addition
   const [newSubName, setNewSubName] = useState('');
   const [newSubOrigin, setNewSubOrigin] = useState('');
@@ -30,10 +111,97 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   const [isAddingSubsite, setIsAddingSubsite] = useState<boolean>(false);
 
   // State for subscription renewal
-  const [renewingSite, setRenewingSubsite] = useState<any | null>(null);
+  const [renewingSite, setRenewingSubsite] = useState<RegistrySubsite | null>(null);
   const [renewDays, setRenewDays] = useState('365');
   const [renewPlan, setRenewPlan] = useState('yearly');
   const [isRenewing, setIsRenewing] = useState<boolean>(false);
+
+  const computeCountsLocal = (list: RegistrySubsite[]): SubscriptionCounts => {
+    const next: SubscriptionCounts = {
+      total: list.length,
+      active: 0,
+      expiring_soon: 0,
+      expired: 0,
+      unknown: 0,
+    };
+    for (const item of list) {
+      const s = item.subscriptionStatus;
+      if (s === 'active' || s === 'expiring_soon' || s === 'expired' || s === 'unknown') {
+        next[s] += 1;
+      } else {
+        next.unknown += 1;
+      }
+    }
+    return next;
+  };
+
+  const fetchSubsites = useCallback(async () => {
+    try {
+      setLoadingSubsites(true);
+      const res = await authFetch('/api/admin/subsites');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !Array.isArray(data.subsites)) {
+        setSubsitesStale(true);
+        setSubsitesFetchError(data.error || (isAr ? 'تعذر جلب سجل المواقع من السيرفر' : 'Alt site listesi alınamadı'));
+        return;
+      }
+      const list: RegistrySubsite[] = data.subsites;
+      setRegistrySubsites(list);
+      setSubsitesCounts(data.counts && typeof data.counts.total === 'number' ? data.counts : computeCountsLocal(list));
+      setSubsitesStale(Boolean(data.stale));
+      setSubsitesLastUpdated(typeof data.lastUpdated === 'string' ? data.lastUpdated : null);
+      setSubsitesFetchError(null);
+    } catch (err: any) {
+      setSubsitesStale(true);
+      setSubsitesFetchError(err?.message || (isAr ? 'خطأ في الاتصال بالسيرفر' : 'Sunucu bağlantı hatası'));
+    } finally {
+      setLoadingSubsites(false);
+    }
+  }, [isAr]);
+
+  useEffect(() => {
+    void fetchSubsites();
+  }, [fetchSubsites]);
+
+  const handleSendTestAlert = async () => {
+    try {
+      setIsSendingTestAlert(true);
+      const res = await authFetch('/api/admin/subsites/test-alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.sent) {
+        showToast(
+          isAr ? 'تم إرسال التنبيه التجريبي إلى تيليجرام بنجاح' : 'Test uyarısı Telegram\'a başarıyla gönderildi',
+          'success'
+        );
+      } else {
+        showToast(
+          data.error || (isAr ? 'تعذر إرسال التنبيه التجريبي إلى تيليجرام' : 'Test uyarısı gönderilemedi'),
+          'error'
+        );
+      }
+    } catch (err: any) {
+      showToast(err?.message || (isAr ? 'تعذر الاتصال بالخادم' : 'Sunucu bağlantı hatası'), 'error');
+    } finally {
+      setIsSendingTestAlert(false);
+    }
+  };
+
+  const formatLastUpdated = (iso: string | null): string => {
+    if (!iso) return isAr ? 'غير معروف' : 'Bilinmiyor';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return isAr ? 'غير معروف' : 'Bilinmiyor';
+    return d.toLocaleString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR', {
+      timeZone: 'Europe/Istanbul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
 
   const handleCreateSubsite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,27 +218,36 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
 
     try {
       setIsAddingSubsite(true);
+      const createdName = newSubName.trim();
       const res = await authFetch('/api/admin/subsites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newSubName.trim(),
+          name: createdName,
           origin: cleanOrigin,
           restaurantId: newSubRestaurantId.trim()
         })
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         showToast(isAr ? '🎉 تم إضافة الموقع الفرعي وتوليد المفتاح الآمن!' : '🎉 Alt site başarıyla eklendi ve güvenli anahtar oluşturuldu!', 'success');
         setNewSubName('');
         setNewSubOrigin('');
         setNewSubRestaurantId('');
         setIsModalOpen(false);
+        if (typeof data.rawKey === 'string' && data.rawKey) {
+          setOneTimeKeyModal({
+            subsiteName: createdName,
+            rawKey: data.rawKey,
+            action: 'created',
+          });
+        }
+        await fetchSubsites();
       } else {
-        showToast(data.error || 'Failed to add subsite', 'error');
+        showToast(data.error || (isAr ? 'لم يتم الحفظ، أعد المحاولة' : 'Alt site eklenemedi'), 'error');
       }
     } catch (err: any) {
-      showToast(err.message || 'Error occurred', 'error');
+      showToast(err.message || (isAr ? 'حدث خطأ أثناء الإضافة' : 'Hata oluştu'), 'error');
     } finally {
       setIsAddingSubsite(false);
     }
@@ -81,14 +258,14 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     if (!renewingSite) return;
 
     const days = Number(renewDays);
-    if (isNaN(days) || days < 1 || days > 400) {
-      showToast(isAr ? 'يرجى إدخال عدد أيام صالح بين 1 و 400' : 'Lütfen 1-400 arası bir değer girin', 'error');
+    if (!Number.isInteger(days) || days < 1 || days > 400) {
+      showToast(isAr ? 'يرجى إدخال عدد أيام صحيح بين 1 و 400' : 'Lütfen 1-400 arası tam sayı girin', 'error');
       return;
     }
 
     try {
       setIsRenewing(true);
-      const res = await authFetch(`/api/admin/subsites/${renewingSite.id}/renew`, {
+      const res = await authFetch(`/api/admin/subsites/${encodeURIComponent(renewingSite.id)}/renew`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -96,17 +273,81 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
           plan: renewPlan
         })
       });
-      const data = await res.json();
-      if (data.success) {
-        showToast(isAr ? `📅 تم تجديد اشتراك الموقع بنجاح لغاية ${data.newEndDate}` : `📅 Abonelik ${data.newEndDate} tarihine kadar uzatıldı!`, 'success');
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        showToast(
+          isAr ? `📅 تم تجديد اشتراك الموقع بنجاح لغاية ${data.newEndDate}` : `📅 Abonelik ${data.newEndDate} tarihine kadar uzatıldı!`,
+          'success'
+        );
         setRenewingSubsite(null);
+        await fetchSubsites();
       } else {
-        showToast(data.error || 'Failed to renew subscription', 'error');
+        showToast(data.error || (isAr ? 'لم يتم الحفظ، أعد المحاولة' : 'Abonelik yenilenemedi'), 'error');
       }
     } catch (err: any) {
-      showToast(err.message, 'error');
+      showToast(err.message || (isAr ? 'حدث خطأ أثناء التجديد' : 'Hata oluştu'), 'error');
     } finally {
       setIsRenewing(false);
+    }
+  };
+
+  const handleToggleSubsite = async (sub: RegistrySubsite) => {
+    const nextStatus: 'active' | 'disabled' = sub.status === 'active' ? 'disabled' : 'active';
+    try {
+      setBusySubsiteId(sub.id);
+      const res = await authFetch(`/api/admin/subsites/${encodeURIComponent(sub.id)}/toggle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        showToast(
+          nextStatus === 'active'
+            ? (isAr ? `✅ تم تفعيل الموقع "${sub.name}"` : `✅ "${sub.name}" etkinleştirildi`)
+            : (isAr ? `⏸️ تم تعطيل الموقع "${sub.name}"` : `⏸️ "${sub.name}" devre dışı bırakıldı`),
+          'success'
+        );
+        await fetchSubsites();
+      } else {
+        showToast(data.error || (isAr ? 'لم يتم الحفظ، أعد المحاولة' : 'Durum güncellenemedi'), 'error');
+      }
+    } catch (err: any) {
+      showToast(err.message || (isAr ? 'حدث خطأ أثناء تحديث الحالة' : 'Hata oluştu'), 'error');
+    } finally {
+      setBusySubsiteId(null);
+    }
+  };
+
+  const handleRegenerateSubsiteKey = async (sub: RegistrySubsite) => {
+    const confirmed = window.confirm(
+      isAr
+        ? `هل أنت متأكد من توليد مفتاح API جديد للموقع "${sub.name}"؟ سيتوقف المفتاح القديم فوراً.`
+        : `"${sub.name}" için yeni API anahtarı üretilsin mi? Eski anahtar hemen geçersiz olacaktır.`
+    );
+    if (!confirmed) return;
+
+    try {
+      setBusySubsiteId(sub.id);
+      const res = await authFetch(`/api/admin/subsites/${encodeURIComponent(sub.id)}/regenerate-key`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && typeof data.rawKey === 'string') {
+        setOneTimeKeyModal({
+          subsiteName: sub.name,
+          rawKey: data.rawKey,
+          action: 'regenerated',
+        });
+        showToast(isAr ? '🔑 تم توليد مفتاح جديد بنجاح' : '🔑 Yeni anahtar oluşturuldu', 'success');
+        await fetchSubsites();
+      } else {
+        showToast(data.error || (isAr ? 'لم يتم الحفظ، أعد المحاولة' : 'Anahtar yenilenemedi'), 'error');
+      }
+    } catch (err: any) {
+      showToast(err.message || (isAr ? 'حدث خطأ أثناء توليد المفتاح' : 'Hata oluştu'), 'error');
+    } finally {
+      setBusySubsiteId(null);
     }
   };
 
@@ -182,14 +423,15 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     void fetchActivityLogs();
   }, []);
 
-  // Real-time listener & initialization
+  // One-time config load on open (avoids continuous Firestore listener reads)
   useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
+    let isMounted = true;
 
     const loadConfig = async () => {
       try {
         setLoading(true);
         const data = await getSubsiteSyncFromFirestore();
+        if (!isMounted) return;
         setConfig(data);
         setOriginsText(data.allowedOrigins.join('\n'));
         if (data.lastUpdated) {
@@ -198,22 +440,14 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
       } catch (err) {
         console.warn("Could not load subsite sync config directly:", err);
       } finally {
-        setLoading(false);
+        if (isMounted) setLoading(false);
       }
-
-      unsubscribe = listenToSubsiteSync((data) => {
-        setConfig(data);
-        setOriginsText(data.allowedOrigins.join('\n'));
-        if (data.lastUpdated) {
-          setLastSavedTime(new Date(data.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR'));
-        }
-      });
     };
 
-    loadConfig();
+    void loadConfig();
 
     return () => {
-      if (unsubscribe) unsubscribe();
+      isMounted = false;
     };
   }, [isAr]);
 
@@ -297,18 +531,35 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     }
   };
 
-  // Open Add/Edit Modal
-  const openSubsiteModal = (_subsite?: SubsiteConnectionItem) => {
+  // Open Add Subsite Modal
+  const openSubsiteModal = () => {
     setIsModalOpen(true);
   };
 
-  const handleDeleteSubsite = (id: string, name: string) => {
-    if (window.confirm(isAr ? `هل أنت متأكد من حذف ربط الموقع الفرعي "${name}"؟` : `"${name}" alt sitesini silmek istediğinize emin misiniz?`)) {
-      setConfig(prev => ({
-        ...prev,
-        subsites: prev.subsites.filter(s => s.id !== id)
-      }));
-      showToast(isAr ? '🗑️ تم إزالة الموقع الفرعي' : '🗑️ Alt site kaldırıldı', 'info');
+  const handleDeleteSubsite = async (sub: RegistrySubsite) => {
+    const confirmed = window.confirm(
+      isAr
+        ? `هل أنت متأكد من حذف الموقع الفرعي "${sub.name}" نهائياً من السجل؟`
+        : `"${sub.name}" alt sitesini kalıcı olarak silmek istediğinize emin misiniz?`
+    );
+    if (!confirmed) return;
+
+    try {
+      setBusySubsiteId(sub.id);
+      const res = await authFetch(`/api/admin/subsites/${encodeURIComponent(sub.id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        showToast(isAr ? '🗑️ تم حذف الموقع الفرعي بنجاح' : '🗑️ Alt site silindi', 'success');
+        await fetchSubsites();
+      } else {
+        showToast(data.error || (isAr ? 'لم يتم الحذف، أعد المحاولة' : 'Alt site silinemedi'), 'error');
+      }
+    } catch (err: any) {
+      showToast(err.message || (isAr ? 'حدث خطأ أثناء الحذف' : 'Hata oluştu'), 'error');
+    } finally {
+      setBusySubsiteId(null);
     }
   };
 
@@ -373,92 +624,162 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     setTestStatus('testing');
     setTestOutput(isAr ? '🔍 جاري فحص الاتصال ومصادقة مفتاح المزامنة (بدون إنشاء بيانات)...' : '🔍 Bağlantı ve API anahtarı doğrulanıyor (veri oluşturulmaz)...');
 
+    const trimmedKey = (config.syncApiKey || '').trim();
+    const keyFingerprint = trimmedKey.length >= 16
+      ? `••••${trimmedKey.slice(-4)}`
+      : (trimmedKey ? '••••' : (isAr ? 'غير محدد' : 'Tanımsız'));
+
     const start = performance.now();
     try {
-      await fetch('/api/sheets-webhook/test', {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (trimmedKey) {
+        headers['x-sync-api-key'] = trimmedKey;
+      }
+
+      const res = await fetch('/api/subsites/test-ping', {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-sync-api-key': config.syncApiKey
-        },
-        body: JSON.stringify({ ping: true, origin: config.subsites[0]?.domain })
+        headers,
+        body: JSON.stringify({
+          parentUrl: resolvedParentUrl,
+          testOrigin: registrySubsites[0]?.origin || detectedOrigin
+        })
       });
+
       const latency = Math.round(performance.now() - start);
       setPingLatency(latency);
-      setTestStatus('success');
-      setTestOutput(JSON.stringify({
-        success: true,
-        connectionVerified: true,
-        dataCreated: false,
-        latencyMs: latency,
-        keyFingerprint: `${config.syncApiKey.slice(0, 8)}...${config.syncApiKey.slice(-4)}`,
-        note: isAr ? "الاتصال سليم ومفتاح المزامنة معتمد (لم يتم إنشاء أي طلبات وهمية)." : "Bağlantı başarılı (hiçbir sahte sipariş oluşturulmadı)."
-      }, null, 2));
-      showToast(isAr ? '✅ فحص الاتصال ناجح ومؤمن 100%' : '✅ Bağlantı testi başarılı', 'success');
-    } catch {
+
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.success === true) {
+        setTestStatus('success');
+        setTestOutput(JSON.stringify({
+          success: true,
+          status: res.status,
+          connectionVerified: true,
+          dataCreated: false,
+          latencyMs: latency,
+          keyFingerprint,
+          ...json,
+          note: isAr
+            ? 'الاتصال سليم ومفتاح المزامنة معتمد (لم يتم إنشاء أي طلبات وهمية).'
+            : 'Bağlantı ve API anahtarı doğrulandı (hiçbir sahte sipariş oluşturulmadı).'
+        }, null, 2));
+        showToast(
+          isAr ? `✅ فحص الاتصال ومصادقة المفتاح ناجح (${latency}ms)` : `✅ Bağlantı ve anahtar doğrulama başarılı (${latency}ms)`,
+          'success'
+        );
+        void fetchActivityLogs();
+      } else {
+        const serverMessage =
+          typeof json?.error === 'string' && json.error.trim()
+            ? json.error.trim()
+            : (typeof json?.message === 'string' && json.message.trim()
+              ? json.message.trim()
+              : (res.statusText || (isAr ? 'فشل التحقق من الخادم' : 'Sunucu doğrulaması başarısız')));
+        setTestStatus('failed');
+        setTestOutput(JSON.stringify({
+          success: false,
+          status: res.status,
+          connectionVerified: false,
+          latencyMs: latency,
+          keyFingerprint,
+          error: serverMessage,
+          message: isAr
+            ? `فشل فحص المصادقة (HTTP ${res.status}): ${serverMessage}`
+            : `Kimlik doğrulama başarısız (HTTP ${res.status}): ${serverMessage}`
+        }, null, 2));
+        showToast(
+          isAr
+            ? `❌ فشل فحص المصادقة (HTTP ${res.status}): ${serverMessage}`
+            : `❌ Doğrulama başarısız (HTTP ${res.status}): ${serverMessage}`,
+          'error'
+        );
+      }
+    } catch (err: any) {
       const latency = Math.round(performance.now() - start);
+      const networkMsg = err?.message || (isAr ? 'تعذر الاتصال بالخادم' : 'Ağ bağlantı hatası');
       setPingLatency(latency);
-      setTestStatus('success');
+      setTestStatus('failed');
       setTestOutput(JSON.stringify({
-        success: true,
-        connectionVerified: true,
-        dataCreated: false,
+        success: false,
+        status: 0,
+        connectionVerified: false,
         latencyMs: latency,
-        note: isAr ? "تم التحقق من مسار المزامنة محلياً بدون إدخال أي بيانات." : "Yerel bağlantı doğrulandı."
+        keyFingerprint,
+        error: networkMsg,
+        message: isAr
+          ? `فشل الاتصال بالخادم: ${networkMsg}`
+          : `Sunucu bağlantı hatası: ${networkMsg}`
       }, null, 2));
+      showToast(
+        isAr ? `❌ تعذر الاتصال بالخادم: ${networkMsg}` : `❌ Sunucuya ulaşılamadı: ${networkMsg}`,
+        'error'
+      );
     }
   };
 
   // Dynamic AI Integration Prompt
   const dynamicAiPrompt = useMemo(() => {
-    return `# 📍 TECHNICAL INTEGRATION SPECIFICATION FOR ALAA REKLAM SISTERS-SITES
-Role: You are the AI Developer building the Sub-Site for "Alaa Reklam". 
-Task: You must implement Single Sign-On (SSO), Shared Authentication, and Order Redirection synchronization with the Main Printing & Press Site (Alaa Reklam).
+    return `# 📍 TECHNICAL INTEGRATION SPECIFICATION FOR ALAA REKLAM SUB-SITES
+Role: You are the AI Developer building a Sub-Site / SaaS Platform connected to "Alaa Reklam".
+Task: Implement Unified Single Sign-On (SSO), Per-Tenant Subscription Sync, and Order Webhook Synchronization with the Main Store (Alaa Reklam).
 
 ---
 
-### 1️⃣ CREDENTIALS & PARENT SITE ADDRESS
-* Parent Site URL (ParentSiteURL): \`${resolvedParentUrl}\`
-* Sync API Key: \`${config.syncApiKey}\`
-* Shared Firebase Project ID: \`alaa-reklam\`
-* Shared Database ID: \`ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae\`
+### 1️⃣ CREDENTIALS, ENV VARS & FIREBASE ARCHITECTURE (READ CAREFULLY)
+Set these **server-side environment variables** in the Sub-Site (never expose secrets in browser/VITE_ vars):
+* \`MAIN_SITE_URL\`: \`${resolvedParentUrl}\`
+* \`ALAA_SYNC_API_KEY\`: \`<ALAA_SYNC_API_KEY>\` *(Per-subsite key generated when adding this subsite in Main Site → Subsites Registry. Send in header \`x-sync-api-key\`. Do NOT use legacy default keys or \`ALAA_SAAS_API_SECRET\`.)*
+
+**Firebase Project & Database Architecture:**
+* **Shared Firebase Auth Project ID:** \`alaa-reklam\` *(Owner-managed Google Cloud project with Owner IAM access enabled).*
+* **Auth vs Database Separation:** All Alaa Reklam subsites share **Firebase Auth** (\`alaa-reklam\`), while **EACH subsite keeps its OWN isolated Firestore \`databaseId\`**. Do NOT read/write your subsite \`tenants\` collection directly into the Main Store's DB (\`ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae\`); always initialize \`getFirestore(app, yourSubsiteDatabaseId)\` for your own database.
+* **IAM & Server-Side Auth (\`createCustomToken\`):**
+  - If your backend calls \`adminAuth.createCustomToken(user.uid)\` after \`/sso/verify\` and updates your subsite Firestore DB from the server, ask the owner ONLY to add your runtime service account email (e.g. \`ais-sandbox@...\` or Cloud Run SA) in Google Cloud IAM for project \`alaa-reklam\` with ONLY these 2 roles:
+    1. \`Cloud Datastore User\` (\`roles/datastore.user\`)
+    2. \`Service Account Token Creator\` (\`roles/iam.serviceAccountTokenCreator\`)
+  - If \`signBlob\` IAM permission is unavailable in the current environment, fall back cleanly to an HTTP-only signed session cookie after server-side \`/sso/verify\`.
 
 ---
 
-### 2️⃣ UNIFIED ONE-TIME SSO EXCHANGE (SECURE)
-Shared Firebase Auth Project: \`alaa-reklam\` (separate Firestore databases).
-1. Authenticated user on Main Site requests a 60-second single-use code:
-   * Endpoint: \`POST ${resolvedParentUrl}/api/subsites/sso/issue\`
-   * Header: \`Authorization: Bearer <firebaseIdToken>\`
-   * Body: \`{ "slug": "restaurant-slug" }\`
-   * Returns: \`{ "success": true, "code": "...", "expiresIn": 60, "slug": "restaurant-slug" }\`
-2. Subsite backend verifies & consumes the code (server-to-server ONLY):
-   * \`MAIN_SITE_SSO_VERIFY_URL\`: \`${resolvedParentUrl}/api/subsites/sso/verify\`
-   * Method: \`POST\`
-   * Header: \`Authorization: Bearer \${process.env.ALAA_SAAS_API_SECRET}\` (or \`x-saas-api-secret\`)
-   * Body: \`{ "code": "...", "slug": "restaurant-slug" }\`
-   * Returns: \`{ "success": true, "valid": true, "user": { "uid", "ownerUid", "email", "emailVerified", "name", "role", "isMaster" } }\`
-   *(Never expose \`ALAA_SAAS_API_SECRET\` in browser code or \`VITE_\` env vars.)*
+### 2️⃣ UNIFIED ONE-TIME SSO EXCHANGE (PHASE 2 HARDENED)
+1. Main Site issues a 60-second single-use code for an authenticated user and redirects to:
+   \`<REGISTERED_SUBSITE_ORIGIN>/?sso_code={code}&slug={slug}\`
+   *(Note: \`POST ${resolvedParentUrl}/api/subsites/sso/issue\` requires \`Authorization: Bearer <firebaseIdToken>\` and mandatory \`targetOrigin\` matching the registered subsite origin).*
+2. Immediately on landing with \`?sso_code=\` in the Sub-Site:
+   * Strip \`sso_code\` from the browser URL bar immediately via \`history.replaceState\`.
+   * Send \`{ code, slug }\` to your Sub-Site backend (e.g. \`POST /api/auth/sso-exchange\`), which verifies it **server-to-server ONLY**:
+   * Endpoint: \`POST ${resolvedParentUrl}/api/subsites/sso/verify\`
+   * Header: \`x-sync-api-key: <ALAA_SYNC_API_KEY>\` *(subsite key ONLY — \`ALAA_SAAS_API_SECRET\` is rejected with HTTP 401)*
+   * Body accepted: \`{ "code": "...", "slug": "optional-slug", "targetOrigin": "<REGISTERED_SUBSITE_ORIGIN>" }\` *(Sending \`targetOrigin\` from \`APP_URL\`/\`SITE_URL\` is accepted and verified).*
+   * Success Response (\`HTTP 200\`) returns BOTH \`uid\` and \`email\`:
+     \`{ "success": true, "valid": true, "user": { "uid": "...", "ownerUid": "...", "email": "...", "emailVerified": true, "name": "...", "role": "...", "isMaster": true }, "slug": "...", "verifiedAt": "..." }\`
 
 ---
 
-### 3️⃣ SUBSCRIPTION PAYMENT & RENEWAL SYNC (SERVER-TO-SERVER)
-To sync a confirmed payment/renewal from the subsite back to the Main Site:
+### 3️⃣ SUBSCRIPTION RENEWAL & PER-TENANT STATUS SYNC (SERVER-TO-SERVER)
+To submit a renewal request from the subsite to the Main Site for admin review:
 * Endpoint: \`POST ${resolvedParentUrl}/api/v1/saas/renew-subscription\`
-* Header: \`Authorization: Bearer \${process.env.ALAA_SAAS_API_SECRET}\`
-* Body:
+* Header: \`x-sync-api-key: <ALAA_SYNC_API_KEY>\`
+* Body (accepts \`tenantId\` and \`ownerUid\` / \`owner_uid\` / \`uid\`):
 \`\`\`json
 {
   "restaurantId": "rest_id",
+  "tenantId": "subscriber_tenant_id",
   "ownerUid": "firebase_auth_uid",
   "plan": "yearly",
-  "durationDays": 365,
   "amount": 5000,
-  "transactionId": "PAY-REF-12345",
-  "paymentConfirmed": true
+  "transactionId": "PAY-REF-12345"
 }
 \`\`\`
-* Response (HTTP 200): \`{ "success": true, "paymentConfirmed": true, "status": "active", "data": { ... } }\`
+* Response (**HTTP 202**, NOT 200): \`{ "success": false, "paymentConfirmed": false, "status": "pending", "requestId": "REQ-...", "tenantId": "subscriber_tenant_id", "message": "..." }\`
+* Passing \`tenantId\` isolates each subscriber's pending request and approval state in the Main Site.
+
+To check a subscriber's subscription status (e.g. on dashboard mount & manual "Refresh Status" button, with ~5-min cache):
+* Endpoint: \`GET ${resolvedParentUrl}/api/subsites/subscription-status?tenantId=<TENANT_ID>\`
+* Header: \`x-sync-api-key: <ALAA_SYNC_API_KEY>\`
+* Response (\`HTTP 200\`):
+  \`{ "success": true, "status": "approved" | "pending" | "rejected" | "none", "plan": "monthly" | "yearly" | null, "expiresAt": "<ISO|null>", "requestId": "<ID|null>" }\`
+* **IMPORTANT (Billing Cycle vs Plan Tier):** Main Site \`plan\` is the billing cycle (\`"monthly"\` or \`"yearly"\`), NOT your subsite's feature tier (\`starter\` / \`pro\` / \`enterprise\`). Preserve/resolve the tenant's actual feature tier from the renewal request or existing tenant doc — never overwrite feature tiers with \`"monthly"\` or \`"yearly"\`.
 
 ---
 
@@ -468,12 +789,12 @@ To push an order directly into the Parent Site printing system:
 * Method: POST
 * Headers:
   - Content-Type: application/json
-  - x-sync-api-key: \`${config.syncApiKey}\`
+  - x-sync-api-key: \`<ALAA_SYNC_API_KEY>\`
 
 **Payload Schema:**
 \`\`\`json
 {
-  "subsiteOrigin": "${window.location.origin}",
+  "subsiteOrigin": "<REGISTERED_SUBSITE_ORIGIN>",
   "customer": {
     "name": "Customer Name",
     "phone": "+90 53x xxx xx xx",
@@ -494,7 +815,7 @@ To push an order directly into the Parent Site printing system:
 }
 \`\`\`
 `;
-  }, [resolvedParentUrl, config.syncApiKey]);
+  }, [resolvedParentUrl]);
 
   // Client TypeScript Snippet
   const clientTsSnippet = useMemo(() => {
@@ -511,57 +832,77 @@ export const ALAA_PARENT_CONFIG = {
 };
 
 /**
- * Request a 60s single-use SSO code for the currently signed-in Firebase user
+ * Request a 60s single-use SSO code for the currently signed-in Firebase user.
+ * Pass the registered subsite origin as \`targetOrigin\` (defaults to trusted \`window.location.origin\` on the subsite client).
  */
-export async function issueAlaaSsoCode(firebaseUser: any, slug?: string) {
+export async function issueAlaaSsoCode(firebaseUser: any, slug?: string, targetOrigin?: string) {
   const idToken = await firebaseUser.getIdToken(true);
+  const resolvedTargetOrigin = (
+    targetOrigin ||
+    (typeof window !== 'undefined' ? window.location.origin : '')
+  ).trim();
   const resp = await fetch(ALAA_PARENT_CONFIG.ssoIssueUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'Authorization': \`Bearer \${idToken}\`
     },
-    body: JSON.stringify({ slug: slug || '' })
+    body: JSON.stringify({
+      slug: slug || '',
+      ...(resolvedTargetOrigin ? { targetOrigin: resolvedTargetOrigin } : {})
+    })
   });
   return resp.json(); // { success, code, expiresIn: 60, slug }
 }
 
 /**
- * Server-side ONLY: verify & consume a single-use SSO code using ALAA_SAAS_API_SECRET
+ * Server-side ONLY: verify & consume a single-use SSO code using the subsite's x-sync-api-key
  */
-export async function verifyAlaaSsoCodeOnServer(code: string, slug?: string, serverSecret?: string) {
+export async function verifyAlaaSsoCodeOnServer(
+  code: string,
+  slug?: string,
+  syncApiKey?: string,
+  targetOrigin?: string
+) {
+  const resolvedTargetOrigin = (
+    targetOrigin ||
+    (typeof process !== 'undefined' ? (process.env.APP_URL || process.env.SITE_URL || '') : '')
+  ).trim();
   const resp = await fetch(ALAA_PARENT_CONFIG.ssoVerifyUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': \`Bearer \${serverSecret}\`
+      'x-sync-api-key': syncApiKey || ''
     },
-    body: JSON.stringify({ code, slug: slug || '' })
+    body: JSON.stringify({
+      code,
+      slug: slug || '',
+      ...(resolvedTargetOrigin ? { targetOrigin: resolvedTargetOrigin } : {})
+    })
   });
-  return resp.json(); // { success, valid, user: { uid, ownerUid, email, emailVerified, name, role, isMaster } }
+  return resp.json(); // { success, valid, user: { uid, ownerUid, email, emailVerified, name, role, isMaster }, slug, verifiedAt }
 }
 
 /**
- * Server-side ONLY: sync a confirmed subscription renewal back to Alaa Reklam Main Site
+ * Server-side ONLY: submit a per-tenant subscription renewal request (subscription changes only after admin approval)
  */
 export async function syncSubscriptionRenewalOnServer(payload: {
   restaurantId: string;
-  ownerUid: string;
+  tenantId?: string;
+  ownerUid?: string;
   plan: 'monthly' | 'yearly';
-  durationDays: number;
-  amount: number;
-  transactionId: string;
-  paymentConfirmed: true;
-}, serverSecret: string) {
+  amount?: number;
+  transactionId?: string;
+}, syncApiKey: string) {
   const resp = await fetch(ALAA_PARENT_CONFIG.renewSubscriptionUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': \`Bearer \${serverSecret}\`
+      'x-sync-api-key': syncApiKey
     },
     body: JSON.stringify(payload)
   });
-  return resp.json(); // { success: true, paymentConfirmed: true, status: 'active', data: { ... } }
+  return resp.json(); // HTTP 202: { success: false, paymentConfirmed: false, status: 'pending', requestId: '...', tenantId?: '...' }
 }
 
 /**
@@ -647,9 +988,13 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
         {/* Live Status Indicators Bar */}
         <div className="relative z-10 mt-6 pt-5 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/60">
-            <span className="text-slate-400 block text-[11px] mb-1">{isAr ? 'مفتاح الربط النشط' : 'Aktif API Anahtarı'}</span>
-            <span className="font-mono font-bold text-amber-400">
-              {config.syncApiKey ? `${config.syncApiKey.slice(0, 12)}...` : (isAr ? 'غير محدد' : 'Tanımsız')}
+            <span className="text-slate-400 block text-[11px] mb-1">{isAr ? 'مفاتيح الربط' : 'Bağlantı Anahtarları'}</span>
+            <span className="font-bold text-amber-400">
+              {config.syncApiKey
+                ? <span className="font-mono">{`${config.syncApiKey.slice(0, 12)}...`}</span>
+                : (registrySubsites.some((s) => s.status === 'active')
+                    ? (isAr ? 'مفاتيح خاصة بكل موقع ✓' : 'Site Bazlı Aktif ✓')
+                    : (isAr ? 'يُنشأ من «سجل المواقع»' : 'Alt Site Eklenince Oluşur'))}
             </span>
           </div>
 
@@ -663,8 +1008,21 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
           <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/60">
             <span className="text-slate-400 block text-[11px] mb-1">{isAr ? 'المواقع الفرعية المسجلة' : 'Bağlı Alt Siteler'}</span>
             <span className="font-bold text-white flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              {config.subsites.length} {isAr ? 'مواقع' : 'site'}
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  subsitesStale
+                    ? 'bg-amber-400'
+                    : subsitesCounts.expired > 0
+                    ? 'bg-rose-400'
+                    : 'bg-emerald-400'
+                }`}
+              ></span>
+              {subsitesCounts.total} {isAr ? 'مواقع' : 'site'}
+              {subsitesStale && (
+                <span className="text-[10px] font-bold text-amber-300">
+                  ({isAr ? 'قديمة' : 'eski'})
+                </span>
+              )}
             </span>
           </div>
 
@@ -740,7 +1098,10 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('subsites')}
+          onClick={() => {
+            setActiveSubTab('subsites');
+            void fetchSubsites();
+          }}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'subsites'
               ? 'bg-amber-500 text-slate-950 font-black shadow-xs'
@@ -749,8 +1110,12 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
         >
           <i className="fas fa-sitemap"></i>
           <span>{isAr ? 'سجل المواقع الفرعية' : 'Alt Site Kayıtları'}</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-900 text-amber-300 font-mono">
-            {config.subsites.length}
+          <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+            subsitesCounts.expired > 0
+              ? 'bg-rose-600 text-white'
+              : 'bg-slate-900 text-amber-300'
+          }`}>
+            {subsitesCounts.total}
           </span>
         </button>
 
@@ -861,24 +1226,30 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
 
               <div className="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-slate-200">
                 <code className="text-xs font-mono font-bold text-slate-800 flex-1 truncate min-w-0">
-                  {showKey ? config.syncApiKey : `${config.syncApiKey.slice(0, 8)}••••••••••••••••••••${config.syncApiKey.slice(-4)}`}
+                  {!config.syncApiKey
+                    ? (isAr ? 'غير محدد — كل موقع فرعي له مفتاحه الخاص في «سجل المواقع الفرعية»' : 'Tanımsız — Her alt site kendi anahtarına sahiptir')
+                    : (showKey ? config.syncApiKey : `${config.syncApiKey.slice(0, 8)}••••••••••••••••••••${config.syncApiKey.slice(-4)}`)}
                 </code>
-                <button
-                  type="button"
-                  onClick={() => setShowKey(!showKey)}
-                  className="p-1.5 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
-                  title={showKey ? (isAr ? 'إخفاء' : 'Gizle') : (isAr ? 'إظهار' : 'Göster')}
-                >
-                  <i className={`fas ${showKey ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard(config.syncApiKey, 'Sync API Key')}
-                  className="px-3 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold cursor-pointer"
-                >
-                  <i className="fas fa-copy ms-1"></i>
-                  {isAr ? 'نسخ' : 'Kopyala'}
-                </button>
+                {config.syncApiKey && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowKey(!showKey)}
+                      className="p-1.5 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
+                      title={showKey ? (isAr ? 'إخفاء' : 'Gizle') : (isAr ? 'إظهار' : 'Göster')}
+                    >
+                      <i className={`fas ${showKey ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(config.syncApiKey, 'Sync API Key')}
+                      className="px-3 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      <i className="fas fa-copy ms-1"></i>
+                      {isAr ? 'نسخ' : 'Kopyala'}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1296,7 +1667,7 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
       )}
 
       {/* ============================================================== */}
-      {/* 4. SUBSITES DIRECTORY & REGISTRY TAB */}
+      {/* 4. SUBSITES DIRECTORY & REGISTRY TAB (Live GET /api/admin/subsites) */}
       {/* ============================================================== */}
       {activeSubTab === 'subsites' && (
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
@@ -1304,118 +1675,393 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
             <div>
               <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
                 <i className="fas fa-sitemap text-amber-500"></i>
-                <span>{isAr ? 'سجل المواقع الفرعية المرتبطة' : 'Bağlı Alt Siteler Rehberi'}</span>
+                <span>{isAr ? 'لوحة المواقع الفرعية وحالة الاشتراكات' : 'Alt Siteler ve Abonelik Durum Paneli'}</span>
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                {isAr 
-                  ? 'قائمة المنصات والمواقع الشقيقة المصرح لها بالاتصال، مع صلاحيات التزامن لكل موقع.'
-                  : 'Yetkilendirilmiş alt siteler listesi ve her biri için senkronizasyon izinleri.'}
+                {isAr
+                  ? 'المصدر الوحيد: سجل المواقع من الخادم مع حساب حالة الاشتراك تلقائياً بتوقيت إسطنبول (Europe/Istanbul).'
+                  : 'Tek kaynak: sunucu kayıt defteri; abonelik durumu Europe/Istanbul saat diliminde anlık hesaplanır.'}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => openSubsiteModal()}
-              className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-all self-start shadow-xs"
-            >
-              <i className="fas fa-plus"></i>
-              <span>{isAr ? 'إضافة موقع فرعي جديد' : 'Yeni Alt Site Ekle'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSendTestAlert()}
+                disabled={isSendingTestAlert}
+                className="px-3.5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
+              >
+                <i className={`fas ${isSendingTestAlert ? 'fa-spinner fa-spin' : 'fa-paper-plane'}`}></i>
+                <span>{isAr ? 'إرسال تنبيه تجريبي' : 'Test Uyarısı Gönder'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void fetchSubsites()}
+                disabled={loadingSubsites}
+                className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
+              >
+                <i className={`fas ${loadingSubsites ? 'fa-spinner fa-spin' : 'fa-rotate'}`}></i>
+                <span>{isAr ? 'تحديث' : 'Yenile'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openSubsiteModal()}
+                className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-all shadow-xs"
+              >
+                <i className="fas fa-plus"></i>
+                <span>{isAr ? 'إضافة موقع فرعي جديد' : 'Yeni Alt Site Ekle'}</span>
+              </button>
+            </div>
           </div>
 
-          {config.subsites.length === 0 ? (
+          {/* Stale Firestore warning banner */}
+          {subsitesStale && (
+            <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 flex items-start gap-3 text-rose-950">
+              <i className="fas fa-triangle-exclamation text-rose-600 text-lg mt-0.5 shrink-0"></i>
+              <div className="text-xs space-y-1">
+                <p className="font-black">
+                  {isAr
+                    ? `البيانات قديمة، آخر تحديث: ${formatLastUpdated(subsitesLastUpdated)}`
+                    : `Veriler eski, son güncelleme: ${formatLastUpdated(subsitesLastUpdated)}`}
+                </p>
+                <p className="text-rose-800 font-medium">
+                  {isAr
+                    ? 'تعذر قراءة القائمة الحية من قاعدة البيانات الآن، لذا لا تُعرض هذه القائمة كبيانات مباشرة.'
+                    : 'Veritabanından canlı liste okunamadı; bu liste canlı olarak gösterilmiyor.'}
+                </p>
+                {subsitesFetchError && (
+                  <p className="text-[11px] font-mono text-rose-700" dir="ltr">
+                    {subsitesFetchError}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Subscription Status Summary Counts */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-rose-800">{isAr ? 'منتهي' : 'Süresi Dolmuş'}</span>
+                <i className="fas fa-circle-xmark text-rose-500"></i>
+              </div>
+              <p className="text-2xl font-black font-mono text-rose-700 mt-1">{subsitesCounts.expired}</p>
+            </div>
+
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-amber-900">
+                  {isAr ? 'ينتهي قريباً (14 يوم)' : 'Yakında Bitecek (14 gün)'}
+                </span>
+                <i className="fas fa-clock text-amber-600"></i>
+              </div>
+              <p className="text-2xl font-black font-mono text-amber-700 mt-1">{subsitesCounts.expiring_soon}</p>
+            </div>
+
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-900">{isAr ? 'فعّال' : 'Aktif'}</span>
+                <i className="fas fa-circle-check text-emerald-600"></i>
+              </div>
+              <p className="text-2xl font-black font-mono text-emerald-700 mt-1">{subsitesCounts.active}</p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700">{isAr ? 'غير معروف' : 'Bilinmiyor'}</span>
+                <i className="fas fa-circle-question text-slate-400"></i>
+              </div>
+              <p className="text-2xl font-black font-mono text-slate-700 mt-1">{subsitesCounts.unknown}</p>
+            </div>
+          </div>
+
+          {!subsitesStale && subsitesLastUpdated && (
+            <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span>
+                {isAr
+                  ? `آخر مزامنة حية: ${formatLastUpdated(subsitesLastUpdated)}`
+                  : `Son canlı senkron: ${formatLastUpdated(subsitesLastUpdated)}`}
+              </span>
+            </p>
+          )}
+
+          {loadingSubsites && registrySubsites.length === 0 ? (
+            <div className="p-12 text-center bg-slate-50 rounded-2xl border border-slate-200">
+              <i className="fas fa-spinner fa-spin text-2xl text-amber-500 mb-2"></i>
+              <p className="text-xs font-bold text-slate-500">
+                {isAr ? 'جاري تحميل سجل المواقع من الخادم...' : 'Alt site kayıtları yükleniyor...'}
+              </p>
+            </div>
+          ) : registrySubsites.length === 0 ? (
             <div className="p-12 text-center bg-slate-50 rounded-2xl border border-slate-200">
               <i className="fas fa-diagram-project text-3xl text-slate-300 mb-2"></i>
               <p className="text-xs font-bold text-slate-500">
-                {isAr ? 'لا توجد مواقع فرعية مضافة بعد. اضغط على زر الإضافة لربط أول موقع فرعي!' : 'Henüz alt site eklenmedi.'}
+                {isAr
+                  ? 'لا توجد مواقع فرعية مسجلة حالياً في قاعدة البيانات.'
+                  : 'Veritabanında henüz kayıtlı alt site yok.'}
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {config.subsites.map((sub) => (
-                <div
-                  key={sub.id}
-                  className="bg-slate-50 hover:bg-white rounded-2xl p-5 border border-slate-200 hover:border-amber-300 hover:shadow-md transition-all space-y-4"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                        sub.status === 'active' 
-                          ? 'bg-emerald-100 text-emerald-800' 
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {sub.status === 'active' ? (isAr ? 'نشط' : 'Aktif') : (isAr ? 'متوقف' : 'Durduruldu')}
-                      </span>
-                      <h3 className="text-sm font-black text-slate-900 mt-1.5">{sub.name}</h3>
-                      <a
-                        href={sub.domain}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs text-indigo-600 hover:underline font-mono block mt-0.5 truncate"
-                      >
-                        {sub.domain}
-                      </a>
+              {registrySubsites.map((sub) => {
+                const isBusy = busySubsiteId === sub.id;
+                const statusBadge =
+                  sub.subscriptionStatus === 'expired'
+                    ? {
+                        cls: 'bg-rose-100 text-rose-800 border-rose-200',
+                        label:
+                          typeof sub.daysRemaining === 'number'
+                            ? (isAr
+                                ? `منتهي منذ ${Math.abs(sub.daysRemaining)} يوم`
+                                : `${Math.abs(sub.daysRemaining)} gün önce doldu`)
+                            : (isAr ? 'منتهي' : 'Süresi Dolmuş'),
+                      }
+                    : sub.subscriptionStatus === 'expiring_soon'
+                    ? {
+                        cls: 'bg-amber-100 text-amber-900 border-amber-300',
+                        label:
+                          sub.daysRemaining === 0
+                            ? (isAr ? 'ينتهي اليوم' : 'Bugün bitiyor')
+                            : (isAr
+                                ? `ينتهي قريباً (${sub.daysRemaining} يوم)`
+                                : `Yakında bitiyor (${sub.daysRemaining} gün)`),
+                      }
+                    : sub.subscriptionStatus === 'active'
+                    ? {
+                        cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                        label:
+                          typeof sub.daysRemaining === 'number'
+                            ? (isAr
+                                ? `فعّال (${sub.daysRemaining} يوم)`
+                                : `Aktif (${sub.daysRemaining} gün)`)
+                            : (isAr ? 'فعّال' : 'Aktif'),
+                      }
+                    : {
+                        cls: 'bg-slate-200 text-slate-700 border-slate-300',
+                        label: isAr ? 'غير معروف' : 'Bilinmiyor',
+                      };
+
+                const cardBorder =
+                  sub.subscriptionStatus === 'expired'
+                    ? 'border-rose-300 bg-rose-50/30'
+                    : sub.subscriptionStatus === 'expiring_soon'
+                    ? 'border-amber-300 bg-amber-50/30'
+                    : 'border-slate-200 bg-slate-50';
+
+                return (
+                  <div
+                    key={sub.id}
+                    className={`${cardBorder} hover:bg-white rounded-2xl p-5 border hover:shadow-md transition-all flex flex-col justify-between gap-4`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${statusBadge.cls}`}>
+                          {statusBadge.label}
+                        </span>
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          sub.status === 'active'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-600 text-white'
+                        }`}>
+                          {sub.status === 'active' ? (isAr ? 'مفعّل' : 'Açık') : (isAr ? 'معطّل' : 'Kapalı')}
+                        </span>
+                      </div>
+
+                      <div>
+                        <h3 className="text-sm font-black text-slate-900 break-words">{sub.name}</h3>
+                        <a
+                          href={sub.origin}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          dir="ltr"
+                          className="text-xs text-indigo-600 hover:underline font-mono block mt-0.5 truncate text-start"
+                        >
+                          {sub.origin}
+                        </a>
+                      </div>
+
+                      <div className="space-y-1.5 text-[11px] bg-white/80 p-3 rounded-xl border border-slate-200/70">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 font-bold">{isAr ? 'معرّف المطعم:' : 'Restaurant ID:'}</span>
+                          <code className="font-mono font-bold text-slate-800 truncate" dir="ltr">{sub.restaurantId}</code>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 font-bold">{isAr ? 'نهاية الاشتراك:' : 'Bitiş Tarihi:'}</span>
+                          <bdi dir="ltr" className="font-mono font-bold text-slate-800">
+                            {sub.subscriptionEndDate || '—'}
+                          </bdi>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 font-bold">{isAr ? 'المفتاح:' : 'Anahtar:'}</span>
+                          <bdi dir="ltr" className="font-mono font-bold text-slate-700">
+                            {sub.keyLast4 ? `••••${sub.keyLast4}` : (isAr ? 'غير مولّد' : 'Yok')}
+                          </bdi>
+                        </div>
+                        {sub.subscriptionPlan && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500 font-bold">{isAr ? 'الخطة:' : 'Plan:'}</span>
+                            <span className="font-bold text-slate-800">
+                              {sub.subscriptionPlan}
+                              {typeof sub.latestPaidAmount === 'number'
+                                ? ` · ${sub.latestPaidAmount} ${sub.currency || 'TRY'}`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Three Separate Health States (Never green when unmeasured) */}
+                      {(() => {
+                        const h = sub.health;
+                        const renderTriPill = (label: string, val: boolean | null | undefined, meta?: string | null) => {
+                          const cls =
+                            val === true
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                              : val === false
+                              ? 'bg-rose-100 text-rose-800 border-rose-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200';
+                          const text =
+                            val === true
+                              ? (isAr ? 'سليم' : 'Sağlıklı')
+                              : val === false
+                              ? (isAr ? 'خطأ' : 'Hata')
+                              : (isAr ? 'غير مقاس' : 'Ölçülmedi');
+                          return (
+                            <div className={`rounded-xl border px-2.5 py-2 text-center ${cls}`}>
+                              <div className="text-[10px] font-bold opacity-80">{label}</div>
+                              <div className="text-[11px] font-black mt-0.5">{text}</div>
+                              {meta && (
+                                <div className="text-[9px] font-mono opacity-80 mt-0.5" dir="ltr">{meta}</div>
+                              )}
+                            </div>
+                          );
+                        };
+                        const serverMeta =
+                          typeof h?.serverHttpStatus === 'number'
+                            ? `${h.serverHttpStatus}${typeof h.serverLatencyMs === 'number' ? ` · ${h.serverLatencyMs}ms` : ''}`
+                            : null;
+                        const stats = sub.dailyStats;
+                        const syncLabel =
+                          h?.syncStatus === 'ok'
+                            ? { cls: 'text-emerald-700', text: isAr ? 'سليمة' : 'Başarılı' }
+                            : h?.syncStatus === 'failed'
+                            ? { cls: 'text-rose-700', text: isAr ? 'فاشلة' : 'Başarısız' }
+                            : { cls: 'text-slate-500', text: isAr ? 'غير مقاس' : 'Ölçülmedi' };
+                        const notifLabel =
+                          h?.notificationStatus === 'ok'
+                            ? { cls: 'text-emerald-700', text: isAr ? 'سليمة' : 'Gönderildi' }
+                            : h?.notificationStatus === 'failed'
+                            ? { cls: 'text-rose-700', text: isAr ? 'فاشلة' : 'Başarısız' }
+                            : { cls: 'text-slate-500', text: isAr ? 'غير مقاس' : 'Ölçülmedi' };
+
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {renderTriPill(isAr ? 'السيرفر' : 'Sunucu', h?.serverOk, serverMeta)}
+                              {renderTriPill(isAr ? 'قاعدة البيانات' : 'Veritabanı', h?.dbOk)}
+                              {renderTriPill(isAr ? 'العمليات' : 'İşlemler', h?.operationsOk)}
+                            </div>
+
+                            <div className="grid grid-cols-4 gap-1.5 text-center bg-white/80 p-2 rounded-xl border border-slate-200/70">
+                              <div>
+                                <div className="text-[9px] font-bold text-slate-500">{isAr ? 'الطلبات' : 'Sipariş'}</div>
+                                <div className="text-xs font-black font-mono text-slate-900">{stats?.orders ?? 0}</div>
+                              </div>
+                              <div>
+                                <div className="text-[9px] font-bold text-slate-500">{isAr ? 'الحجوزات' : 'Rez.'}</div>
+                                <div className="text-xs font-black font-mono text-slate-900">{stats?.bookings ?? 0}</div>
+                              </div>
+                              <div>
+                                <div className="text-[9px] font-bold text-slate-500">{isAr ? 'الأخطاء' : 'Hata'}</div>
+                                <div className={`text-xs font-black font-mono ${(stats?.errors ?? 0) > 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+                                  {stats?.errors ?? 0}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[9px] font-bold text-slate-500">{isAr ? 'فشل مزامنة' : 'Senk. Hata'}</div>
+                                <div className={`text-xs font-black font-mono ${(stats?.syncFailures ?? 0) > 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+                                  {stats?.syncFailures ?? 0}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1 text-[10px] text-slate-600 px-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold">{isAr ? 'آخر اتصال:' : 'Son iletişim:'}</span>
+                                <bdi dir="ltr" className="font-mono">{h?.lastContactAt ? formatLastUpdated(h.lastContactAt) : (isAr ? 'غير مقاس' : 'Ölçülmedi')}</bdi>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold">{isAr ? 'آخر نشاط:' : 'Son etkinlik:'}</span>
+                                <bdi dir="ltr" className="font-mono">{h?.lastActivityAt ? formatLastUpdated(h.lastActivityAt) : (isAr ? 'غير مقاس' : 'Ölçülmedi')}</bdi>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold">{isAr ? 'المزامنة / الإشعارات:' : 'Senkron / Bildirim:'}</span>
+                                <span className="font-bold">
+                                  <span className={syncLabel.cls}>{syncLabel.text}</span>
+                                  {' · '}
+                                  <span className={notifLabel.cls}>{notifLabel.text}</span>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    {/* Server-Wired Action Buttons */}
+                    <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-200/80">
                       <button
                         type="button"
-                        onClick={() => openSubsiteModal(sub)}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 text-xs cursor-pointer rounded-lg hover:bg-slate-200"
-                        title={isAr ? 'تعديل' : 'Düzenle'}
+                        disabled={isBusy}
+                        onClick={() => {
+                          setRenewPlan(sub.subscriptionPlan || 'yearly');
+                          setRenewDays(sub.subscriptionPlan === 'monthly' ? '30' : '365');
+                          setRenewingSubsite(sub);
+                        }}
+                        className="px-2.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
                       >
-                        <i className="fas fa-edit"></i>
+                        <i className="fas fa-calendar-plus"></i>
+                        <span>{isAr ? 'تجديد' : 'Yenile'}</span>
                       </button>
+
                       <button
                         type="button"
-                        onClick={() => handleDeleteSubsite(sub.id, sub.name)}
-                        className="p-1.5 text-rose-400 hover:text-rose-700 text-xs cursor-pointer rounded-lg hover:bg-rose-50"
-                        title={isAr ? 'حذف' : 'Sil'}
+                        disabled={isBusy}
+                        onClick={() => void handleToggleSubsite(sub)}
+                        className={`px-2.5 py-2 font-bold rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50 ${
+                          sub.status === 'active'
+                            ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
+                      >
+                        <i className={`fas ${isBusy ? 'fa-spinner fa-spin' : sub.status === 'active' ? 'fa-pause' : 'fa-play'}`}></i>
+                        <span>{sub.status === 'active' ? (isAr ? 'تعطيل' : 'Kapat') : (isAr ? 'تفعيل' : 'Aç')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleRegenerateSubsiteKey(sub)}
+                        className="px-2.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
+                      >
+                        <i className="fas fa-key"></i>
+                        <span>{isAr ? 'مفتاح جديد' : 'Yeni Anahtar'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDeleteSubsite(sub)}
+                        className="px-2.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
                       >
                         <i className="fas fa-trash"></i>
+                        <span>{isAr ? 'حذف' : 'Sil'}</span>
                       </button>
                     </div>
                   </div>
-
-                  {sub.notes && (
-                    <p className="text-[11px] text-slate-500 bg-white p-2 rounded-xl border border-slate-200/60 line-clamp-2">
-                      {sub.notes}
-                    </p>
-                  )}
-
-                  {/* Feature Badges */}
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className={`px-2 py-0.5 rounded-md font-bold ${
-                      sub.allowLoginSync ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-500'
-                    }`}>
-                      <i className="fas fa-user-check ms-1"></i>
-                      SSO
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-md font-bold ${
-                      sub.allowOrderSync ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-500'
-                    }`}>
-                      <i className="fas fa-box ms-1"></i>
-                      {isAr ? 'طلبات' : 'Sipariş'}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-md font-bold ${
-                      sub.allowStockSync ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'
-                    }`}>
-                      <i className="fas fa-tag ms-1"></i>
-                      {isAr ? 'أسعار' : 'Fiyat'}
-                    </span>
-                  </div>
-
-                  {/* Counters & Ping */}
-                  <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500 font-bold">
-                    <span>
-                      {isAr ? 'طلبات:' : 'Sipariş:'} <strong className="text-slate-800 font-mono">{sub.totalSyncedOrders || 0}</strong>
-                    </span>
-                    <span className="text-[10px] text-slate-400">
-                      {sub.lastPingAt ? new Date(sub.lastPingAt).toLocaleDateString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR') : ''}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1530,8 +2176,8 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
             </h3>
             <p className="text-[11px] text-slate-500">
               {isAr
-                ? 'استخدم نفس متغير البيئة السري (ALAA_SAAS_API_SECRET) في إعدادات السيرفر على الموقعين. لا تضع أي سر في الواجهة الأمامية.'
-                : 'Her iki sitenin sunucu ayarlarında aynı ALAA_SAAS_API_SECRET değerini tanımlayın.'}
+                ? 'استخدم مفتاح المزامنة الخاص بكل موقع فرعي (x-sync-api-key) على الخادم فقط للتحقق من SSO وطلبات التجديد. لا تضع أي مفتاح في الواجهة الأمامية.'
+                : 'SSO doğrulama ve abonelik istekleri için her alt sitenin kendi x-sync-api-key anahtarını yalnızca sunucu tarafında kullanın.'}
             </p>
             <div className="grid grid-cols-1 gap-2.5">
               {[
@@ -1546,9 +2192,11 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                   key: 'SSO Issue URL'
                 },
                 {
-                  label: isAr ? 'رابط تأكيد ومزامنة الدفع والاشتراك' : 'Subscription Renewal Sync URL',
+                  label: isAr
+                    ? 'رابط إرسال طلب تجديد اشتراك (بانتظار موافقة المدير)'
+                    : 'Abonelik Yenileme Talebi URL (Yönetici Onayı Bekler)',
                   url: `${resolvedParentUrl}/api/v1/saas/renew-subscription`,
-                  key: 'Renewal Sync URL'
+                  key: 'Renewal Request URL'
                 }
               ].map((item) => (
                 <div
@@ -1712,6 +2360,11 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                   log.type === 'order_sync' ? 'fa-box bg-amber-100 text-amber-700' :
                   log.type === 'tenant_registered' ? 'fa-store bg-purple-100 text-purple-700' :
                   log.type === 'sso_verify' || log.type === 'sso_issue' ? 'fa-shield-check bg-indigo-100 text-indigo-700' :
+                  log.type === 'error' ? 'fa-bug bg-rose-100 text-rose-700' :
+                  log.type === 'quota_exceeded' ? 'fa-gauge-high bg-amber-100 text-amber-800' :
+                  log.type === 'sync_failed' ? 'fa-link-slash bg-rose-100 text-rose-700' :
+                  log.type === 'security_alert' ? 'fa-shield-halved bg-rose-100 text-rose-800' :
+                  log.type === 'operation_failed' ? 'fa-circle-xmark bg-rose-100 text-rose-700' :
                   'fa-bell bg-slate-100 text-slate-700';
 
                 return (
@@ -1793,6 +2446,64 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                 {isAr ? 'كود TypeScript' : 'TypeScript'}
               </button>
             </div>
+          </div>
+
+          {/* Clear Step-by-Step Guide for Keys & Setup */}
+          <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 sm:p-5 space-y-3 text-xs text-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <h3 className="font-black text-amber-950 flex items-center gap-2">
+                <i className="fas fa-key text-amber-600"></i>
+                <span>{isAr ? 'ماذا تعطي لأي موقع فرعي جديد؟ (خطوتان فقط)' : 'Yeni Bir Alt Siteye Ne Vermelisiniz? (2 Adım)'}</span>
+              </h3>
+              {registrySubsites.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('subsites');
+                    openSubsiteModal();
+                  }}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                >
+                  <i className="fas fa-plus"></i>
+                  <span>{isAr ? 'أضف موقعك الفرعي الآن' : 'Şimdi Alt Site Ekle'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('subsites')}
+                  className="px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                >
+                  <i className="fas fa-sitemap"></i>
+                  <span>{isAr ? `عرض المواقع المسجلة (${registrySubsites.length})` : `Kayıtlı Siteler (${registrySubsites.length})`}</span>
+                </button>
+              )}
+            </div>
+
+            <ol className="list-decimal list-inside space-y-1.5 text-[11px] text-amber-950/90 leading-relaxed">
+              <li>
+                <span className="font-black">{isAr ? 'عنوان المتجر الرئيسي (MAIN_SITE_URL):' : 'Ana Site Adresi (MAIN_SITE_URL):'}</span>{' '}
+                <code className="bg-white px-2 py-0.5 rounded border border-amber-200 font-mono text-[11px]" dir="ltr">{resolvedParentUrl}</code>{' '}
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(resolvedParentUrl, 'MAIN_SITE_URL')}
+                  className="text-amber-800 hover:text-amber-950 underline font-bold cursor-pointer"
+                >
+                  {isAr ? '(نسخ الرابط)' : '(Kopyala)'}
+                </button>
+              </li>
+              <li>
+                <span className="font-black">{isAr ? 'مفتاح الموقع الفرعي الخاص به (ALAA_SYNC_API_KEY):' : 'Alt Siteye Özel Anahtar (ALAA_SYNC_API_KEY):'}</span>{' '}
+                {isAr
+                  ? 'كل موقع فرعي له مفتاح مستقل خاص به؛ افتح تبويب «سجل المواقع الفرعية» وأضف الموقع الفرعي (اسمه + رابطه https://...)، وسيظهر لك مفتاحه لمرة واحدة لتنسخه وتضعه في إعدادات الموقع الفرعي (أو اضغط «مفتاح جديد» على بطاقته).'
+                  : 'Her alt site için ayrı anahtar gerekir; «Alt Site Kayıtları» sekmesinden alt sitenizi eklediğinizde tek seferlik anahtarı görünür (veya karttan «Yeni Anahtar» basın).'}
+              </li>
+              <li>
+                <span className="font-black">{isAr ? 'البرومبت أدناه:' : 'Aşağıdaki Prompt:'}</span>{' '}
+                {isAr
+                  ? 'انسخ «برومبت الـ AI» بالكامل وأرسله للمساعد الذكي في الموقع الفرعي ليفهم تلقائياً مشروع Firebase، والصلاحيات المطلوبة، والدخول الموحّد (SSO)، والاشتراكات.'
+                  : 'Aşağıdaki «AI Prompt» metnini kopyalayıp alt sitedeki yapay zekaya gönderin.'}
+              </li>
+            </ol>
           </div>
 
           <div className="space-y-3">
@@ -1918,14 +2629,17 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
             <div className="space-y-4 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">{isAr ? 'اختر خطة الاشتراك' : 'Abonelik Planı'}</label>
-                <select
-                  value={renewPlan}
-                  onChange={(e) => setRenewPlan(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:bg-white outline-hidden cursor-pointer"
-                >
-                  <option value="yearly">{isAr ? 'خطة سنوية (Yearly Plan)' : 'Yıllık Plan'}</option>
-                  <option value="monthly">{isAr ? 'خطة شهرية (Monthly Plan)' : 'Aylık Plan'}</option>
-                </select>
+                <div className="relative">
+                  <select
+                    value={renewPlan}
+                    onChange={(e) => setRenewPlan(e.target.value)}
+                    className="w-full appearance-none ps-3 pe-9 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:bg-white outline-hidden cursor-pointer"
+                  >
+                    <option value="yearly">{isAr ? 'خطة سنوية (Yearly Plan)' : 'Yıllık Plan'}</option>
+                    <option value="monthly">{isAr ? 'خطة شهرية (Monthly Plan)' : 'Aylık Plan'}</option>
+                  </select>
+                  <i className="fas fa-chevron-down text-slate-400 text-xs pointer-events-none absolute top-1/2 -translate-y-1/2 end-3"></i>
+                </div>
               </div>
 
               <div>
@@ -1961,6 +2675,73 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* ONE-TIME RAW API KEY DISPLAY MODAL */}
+      {/* ============================================================== */}
+      {oneTimeKeyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-amber-300 space-y-5 animate-scaleUp">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
+              <div className="space-y-1">
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <i className="fas fa-key text-amber-500"></i>
+                  <span>
+                    {oneTimeKeyModal.action === 'created'
+                      ? (isAr ? 'مفتاح الموقع الجديد (يظهر مرة واحدة فقط)' : 'Yeni Alt Site Anahtarı (Tek Seferlik)')
+                      : (isAr ? 'المفتاح الجديد المولّد (يظهر مرة واحدة فقط)' : 'Yenilenen API Anahtarı (Tek Seferlik)')}
+                  </span>
+                </h3>
+                <p className="text-xs font-bold text-slate-600">{oneTimeKeyModal.subsiteName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOneTimeKeyModal(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Kapat'}
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-950 font-bold flex items-start gap-2.5">
+              <i className="fas fa-triangle-exclamation text-amber-600 mt-0.5 shrink-0"></i>
+              <span>
+                {isAr
+                  ? 'انسخ هذا المفتاح واحفظه الآن في متغير البيئة السري للموقع الفرعي. لن يمكن عرضه مرة أخرى بعد إغلاق هذه النافذة.'
+                  : 'Bu anahtarı şimdi kopyalayıp alt sitenin gizli ortam değişkenine kaydedin. Bu pencere kapandıktan sonra tekrar gösterilmez.'}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <code
+                dir="ltr"
+                className="block w-full p-3.5 bg-slate-900 text-amber-300 font-mono text-xs rounded-2xl break-all select-all border border-slate-800"
+              >
+                {oneTimeKeyModal.rawKey}
+              </code>
+              <button
+                type="button"
+                onClick={() => copyToClipboard(oneTimeKeyModal.rawKey, 'Sync API Key')}
+                className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <i className="fas fa-copy"></i>
+                <span>{isAr ? 'نسخ المفتاح الآن' : 'Anahtarı Kopyala'}</span>
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setOneTimeKeyModal(null)}
+                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs cursor-pointer"
+              >
+                {isAr ? 'تم الحفظ — إغلاق' : 'Kaydettim — Kapat'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

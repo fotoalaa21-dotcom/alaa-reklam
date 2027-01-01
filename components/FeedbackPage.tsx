@@ -8,6 +8,7 @@ import {
   syncOrdersToGoogleSheets
 } from '../adminFirebaseService';
 import { authFetch } from '../utils/authFetch';
+import { Button, Textarea } from './ui';
 
 interface FeedbackPageProps {
   lang: Lang;
@@ -185,21 +186,24 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
   if (errorMsg) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center py-12 px-4 text-center">
-        <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-2xl mb-4">⚠️</div>
+        <div className="w-16 h-16 bg-red-50 text-red-500 rounded-2xl flex items-center justify-center text-2xl mb-4">⚠️</div>
         <p className="text-slate-800 text-sm font-bold max-w-md">{errorMsg}</p>
-        <button
+        <Button
+          type="button"
+          variant="dark"
+          size="md"
           onClick={() => setPage('home')}
-          className="mt-6 px-6 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl transition hover:bg-slate-800 cursor-pointer"
+          className="mt-6"
         >
           {lang === 'ar' ? 'العودة للرئيسية' : 'Anasayfaya Dön'}
-        </button>
+        </Button>
       </div>
     );
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center py-12 px-4">
-      <div className="w-full max-w-md bg-white rounded-3xl border border-slate-100 shadow-xl overflow-hidden animate-fade-in">
+      <div className="w-full max-w-md bg-white rounded-2xl border border-slate-100 shadow-xl overflow-hidden animate-fade-in">
         {/* Brand Banner */}
         <div className="bg-slate-900 p-6 text-center text-white relative">
           <div className="absolute top-4 left-4 right-4 flex justify-between items-center">
@@ -279,13 +283,13 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                         setCopiedCoupon(true);
                         setTimeout(() => setCopiedCoupon(false), 2000);
                       }}
-                      className={`px-3 py-1.5 text-[10px] font-black rounded-lg transition-all flex items-center gap-1 cursor-pointer ml-auto ${
+                      className={`h-8 px-3 text-xs font-bold leading-none whitespace-nowrap rounded-lg transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer ms-auto ${
                         copiedCoupon
-                          ? 'bg-emerald-500 text-white shadow-sm'
-                          : 'bg-orange-500 hover:bg-orange-600 text-white shadow-xs'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'bg-orange-600 hover:bg-orange-700 text-white shadow-xs'
                       }`}
                     >
-                      <i className={`fas ${copiedCoupon ? 'fa-check' : 'fa-copy'}`}></i>
+                      <i className={`fas ${copiedCoupon ? 'fa-check' : 'fa-copy'} text-xs shrink-0`}></i>
                       <span>
                         {copiedCoupon 
                           ? (lang === 'ar' ? 'تم النسخ!' : 'Kopyalandı!') 
@@ -309,16 +313,19 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                 </div>
               )}
 
-              <button
+              <Button
+                type="button"
+                variant="dark"
+                size="lg"
                 onClick={() => setPage('home')}
-                className="w-full mt-4 py-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl transition cursor-pointer"
+                className="w-full mt-4"
               >
                 {lang === 'ar' ? 'الذهاب للمتجر' : 'Mağazaya Git'}
-              </button>
+              </Button>
             </div>
           ) : reportedIssue ? (
             <div className="text-center py-6 space-y-4">
-              <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-3xl mx-auto">
+              <div className="w-16 h-16 bg-red-50 text-red-500 rounded-2xl flex items-center justify-center text-3xl mx-auto">
                 🚨
               </div>
               <h3 className="text-sm font-black text-red-600">
@@ -329,12 +336,15 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                   ? 'نعتذر بشدة عن أي إزعاج! تم إشعار المسؤولين فورا في لوحة التحكم لمتابعة عدم استلامك للشحنة والتواصل معك.'
                   : 'Olası aksaklık için özür dileriz! Kurye veya teslimat sorununuzu çözmek üzere yöneticilerimiz bilgilendirildi ve sizinle hemen iletişime geçilecektir.'}
               </p>
-              <button
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
                 onClick={() => setPage('home')}
-                className="w-full mt-4 py-3 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-black rounded-xl transition cursor-pointer"
+                className="w-full mt-4"
               >
                 {lang === 'ar' ? 'العودة للمتجر' : 'Mağazaya Dön'}
-              </button>
+              </Button>
             </div>
           ) : confirmed === null ? (
             /* Phase 1: Confirm Delivery */
@@ -362,28 +372,32 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
               )}
 
               <div className="flex flex-col gap-3 pt-2">
-                <button
+                <Button
                   type="button"
+                  variant="success"
+                  size="lg"
                   onClick={handleConfirmReceipt}
-                  className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-2xl shadow-lg shadow-emerald-500/10 flex items-center justify-center gap-2 transition cursor-pointer"
+                  className="w-full"
                 >
-                  <i className="fas fa-check-circle text-sm"></i>
+                  <i className="fas fa-check-circle text-sm shrink-0"></i>
                   <span>
                     {lang === 'ar' ? 'نعم، استلمت الطلب بحالة جيدة 👍' : 'Evet, siparişi iyi durumda teslim aldım 👍'}
                   </span>
-                </button>
+                </Button>
 
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="lg"
                   onClick={handleReportIssue}
                   disabled={isSubmitting}
-                  className="w-full py-3.5 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-black rounded-2xl border border-red-100 flex items-center justify-center gap-2 transition cursor-pointer"
+                  className="w-full bg-red-50 hover:bg-red-100 text-red-600 border-red-200 hover:border-red-300"
                 >
-                  <i className="fas fa-exclamation-triangle text-sm"></i>
+                  <i className="fas fa-exclamation-triangle text-sm shrink-0"></i>
                   <span>
                     {lang === 'ar' ? 'لم أستلم الطلب ❌' : 'Siparişi teslim almadım ❌'}
                   </span>
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
@@ -423,7 +437,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                 <label className="text-xs font-black text-slate-700 block mb-2">
                   {lang === 'ar' ? 'أضف تعليقاً على جودة الطباعة أو سرعة التوصيل:' : 'Baskı kalitesi veya teslimat hızı hakkında yorum ekleyin:'}
                 </label>
-                <textarea
+                <Textarea
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder={
@@ -432,8 +446,8 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                       : 'Hizmetlerimizi geliştirmek için görüşleriniz bizim için çok değerlidir...'
                   }
                   rows={4}
-                  className="w-full rounded-2xl border border-slate-200 p-4 text-xs text-slate-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none transition bg-white"
-                ></textarea>
+                  className="resize-none bg-white"
+                />
               </div>
 
               {feedbackError && (
@@ -443,20 +457,22 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                 </div>
               )}
 
-              <button
+              <Button
                 type="submit"
+                variant="dark"
+                size="lg"
                 disabled={isSubmitting}
-                className="w-full py-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-2xl shadow-lg shadow-slate-900/10 flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                className="w-full"
               >
                 {isSubmitting ? (
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0"></div>
                 ) : (
                   <>
-                    <i className="fas fa-paper-plane"></i>
+                    <i className="fas fa-paper-plane text-xs shrink-0"></i>
                     <span>{lang === 'ar' ? 'إرسال التقييم وتأكيد الاستلام' : 'Değerlendirmeyi Gönder ve Teslimatı Onayla'}</span>
                   </>
                 )}
-              </button>
+              </Button>
             </form>
           )}
         </div>

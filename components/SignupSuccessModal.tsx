@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { PartyPopper, ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { Lang } from '../types';
+import { Button, buttonVariants } from './ui';
 
 interface SignupSuccessModalProps {
   isOpen: boolean;
@@ -124,17 +125,19 @@ export const SignupSuccessModal: React.FC<SignupSuccessModalProps> = ({
       onClick={onEnter}
     >
       <div
-        className="relative w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl p-7 text-slate-900 dark:text-slate-100 animate-toast-center"
+        className="relative w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-7 text-slate-900 dark:text-slate-100 animate-toast-center"
         onClick={(e) => e.stopPropagation()}
       >
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={onEnter}
           aria-label={isAr ? 'إغلاق' : isTr ? 'Kapat' : 'Close'}
-          className="absolute top-4 end-4 w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="absolute top-4 end-4"
         >
-          <X className="w-4 h-4" />
-        </button>
+          <X className="w-4 h-4 shrink-0" />
+        </Button>
 
         <div className="flex flex-col items-center text-center pt-1">
           <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center mb-5">
@@ -153,13 +156,13 @@ export const SignupSuccessModal: React.FC<SignupSuccessModalProps> = ({
             type="button"
             id="signup-success-enter-btn"
             onClick={onEnter}
-            className="mt-6 w-full min-h-[46px] px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-extrabold text-sm shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+            className={buttonVariants({ variant: 'success', size: 'lg', className: 'mt-6 w-full' })}
           >
             <span>{enterLabel}</span>
             {isAr ? (
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 shrink-0" />
             ) : (
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 shrink-0" />
             )}
           </button>
         </div>

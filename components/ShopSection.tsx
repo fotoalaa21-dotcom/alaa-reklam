@@ -742,11 +742,11 @@ const ShopSection: React.FC<ShopSectionProps> = ({
             className={`hidden md:block transition-[width] duration-200 ease-out shrink-0 sticky z-10 ${
               isSidebarCollapsed ? 'w-20' : 'w-72 lg:w-80'
             }`}
-            style={{ top: 'calc(var(--header-height, 132px) + 12px)' }}
+            style={{ top: '16px' }}
           >
             <div
               className="bg-white border border-zinc-200/90 rounded-2xl p-3 flex flex-col overflow-hidden"
-              style={{ maxHeight: 'calc(100vh - var(--header-height, 132px) - 24px)' }}
+              style={{ maxHeight: 'calc(100vh - 32px)' }}
             >
               
               {/* Clean Editorial Sidebar Header & Collapse Toggle */}

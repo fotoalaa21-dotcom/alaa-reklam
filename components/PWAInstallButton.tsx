@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWA';
 import { Lang } from '../types';
 
@@ -38,8 +39,8 @@ export const PWAInstallButton: React.FC<{ lang: Lang; className?: string }> = ({
           <span>{lang === 'ar' ? 'تثبيت التطبيق' : 'Uygulama Yükle'}</span>
         </button>
 
-        {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in">
+        {showIOSGuide && typeof document !== 'undefined' && createPortal(
+          <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in">
             <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 text-start">
               <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-2">
@@ -92,7 +93,8 @@ export const PWAInstallButton: React.FC<{ lang: Lang; className?: string }> = ({
                 {lang === 'ar' ? 'فهمت ذلك، إغلاق' : 'Anladım, Kapat'}
               </button>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
       </>
     );

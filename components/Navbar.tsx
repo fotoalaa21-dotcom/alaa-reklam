@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { Lang, User, CartItem, Product } from '../types';
 import { listenToPromoNotificationBadge, listenToUnreadSupportCount, signOutUser, clearLocalSessionCache } from '../firebaseService';
@@ -100,7 +100,6 @@ const Navbar: React.FC<NavbarProps> = ({
     } catch (_) {}
   }, [siteConfig?.hero?.siteLogoUrl]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [showMegaMenu, setShowMegaMenu] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
@@ -158,14 +157,15 @@ const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('alaa-profile-view-changed', handleProfileViewChanged);
   }, []);
 
-  // Dynamic Header Height Calculation via ResizeObserver
-  useEffect(() => {
+  // Dynamic Header Height Calculation via useLayoutEffect + ResizeObserver + fonts.ready
+  useLayoutEffect(() => {
+    let isMounted = true;
     const updateHeaderHeight = () => {
-      if (navRef.current) {
-        const height = navRef.current.offsetHeight;
-        if (height > 0) {
-          document.documentElement.style.setProperty('--header-height', `${height}px`);
-        }
+      if (!isMounted || !navRef.current) return;
+      const rect = navRef.current.getBoundingClientRect();
+      const height = Math.ceil(rect.height);
+      if (height > 0) {
+        document.documentElement.style.setProperty('--header-height', `${height}px`);
       }
     };
 
@@ -179,14 +179,26 @@ const Navbar: React.FC<NavbarProps> = ({
       resizeObserver.observe(navRef.current);
     }
 
-    window.addEventListener('resize', updateHeaderHeight);
+    window.addEventListener('resize', updateHeaderHeight, { passive: true });
+    if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(updateHeaderHeight).catch(() => {});
+    }
+
     return () => {
+      isMounted = false;
       window.removeEventListener('resize', updateHeaderHeight);
       if (resizeObserver) {
         resizeObserver.disconnect();
       }
     };
-  }, [currentPage, scrolled, mobileMenuOpen]);
+  }, [currentPage, lang]);
+
+  // Reset --header-height when Navbar unmounts (e.g. entering Admin or Invoice view)
+  useEffect(() => {
+    return () => {
+      document.documentElement.style.setProperty('--header-height', '0px');
+    };
+  }, []);
 
   // Close dropdowns on click outside or Escape key
   useEffect(() => {
@@ -594,23 +606,11 @@ const Navbar: React.FC<NavbarProps> = ({
     );
   };
 
-  React.useEffect(() => {
-    const handleScroll = () => {
-      if (window.scrollY > 40) {
-        setScrolled(true);
-      } else {
-        setScrolled(false);
-      }
-    };
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
   return (
     <>
-    <nav ref={navRef} className="font-sans antialiased w-full bg-white fixed top-0 left-0 right-0 z-[100] border-b border-zinc-200/80 navbar-container">
+    <nav ref={navRef} className="font-sans antialiased w-full bg-white relative z-[100] shrink-0 border-b border-zinc-200/80 navbar-container">
       {/* 1. Compact Pre-Header Utility Bar */}
-      <div className="bg-zinc-50 border-b border-zinc-200/70 py-1.5 px-4 sm:px-6 lg:px-10 text-xs text-zinc-600 font-medium hidden md:block">
+      <div className="bg-zinc-50 border-b border-zinc-200/70 py-1.5 px-4 sm:px-6 lg:px-10 text-xs text-zinc-600 font-medium hidden md:block relative z-[60]">
         <div className="w-full max-w-[1680px] mx-auto flex justify-between items-center gap-4">
           <div className="flex items-center gap-5">
             <button
@@ -748,10 +748,10 @@ const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Sticky Header Container (Contains Main Header & Category Row) */}
+      {/* Header Container (Contains Main Header & Category Row) */}
       <div className="bg-white nav-main-wrapper relative z-30">
         {/* 2. Main Header Bar (z-50 keeps search suggestions dropdown cleanly above the Category Row z-40) */}
-        <div className={`bg-white border-b border-slate-100 relative z-50 transition-all duration-300 px-3 sm:px-5 lg:px-8 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : scrolled ? 'py-2 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
+        <div className={`bg-white border-b border-slate-100 relative z-50 transition-shadow duration-200 px-3 sm:px-5 lg:px-8 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : 'py-2 md:py-3.5'}`}>
         <div className="w-full max-w-[1680px] mx-auto">
           {/* Mobile Top Header */}
           {currentPage === 'cart-page' ? (
@@ -804,7 +804,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <input 
                     type="text" 
                     placeholder={tr3("البحث عن منتج، قسم، أو ماركة...", "Ürün, kategori veya marka ara...", "Search products, categories or brands...")}
-                    className="w-full bg-transparent outline-none text-xs font-medium text-slate-800 placeholder-slate-400 text-start"
+                    className="w-full min-w-0 flex-1 bg-transparent outline-none text-xs font-medium text-slate-800 placeholder-slate-400 text-start"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
                     onBlur={() => {
@@ -907,7 +907,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <input 
                     type="text"
                     placeholder={tr3("البحث عن منتج، أو فئة...", "Ürün veya kategori ara...", "Search products or categories...")}
-                    className="w-full bg-transparent outline-none text-xs font-medium px-2 text-slate-800 placeholder-slate-400"
+                    className="w-full min-w-0 flex-1 bg-transparent outline-none text-xs font-medium px-2 text-slate-800 placeholder-slate-400"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
                     onBlur={() => {
@@ -1150,7 +1150,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <input 
                     type="text" 
                     placeholder={tr3("ابحث عن منتج، قسم أو خدمة إعلانية...", "Ürün veya kategori ara...", "Search products, categories or signage...")}
-                    className="w-full bg-transparent outline-none text-[11px] font-medium px-2 text-slate-800 placeholder-slate-400"
+                    className="w-full min-w-0 flex-1 bg-transparent outline-none text-[11px] font-medium px-2 text-slate-800 placeholder-slate-400"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
                     onBlur={() => {
@@ -1212,9 +1212,9 @@ const Navbar: React.FC<NavbarProps> = ({
               src={headerBrandLogo}
               alt="ALAA REKLAM MATBAA"
               referrerPolicy="no-referrer"
-              className={`rounded-lg object-cover border border-slate-200/90 shadow-xs shrink-0 transition-all duration-150 ${scrolled ? 'w-8 h-8' : 'w-9 h-9'}`}
+              className="w-9 h-9 rounded-lg object-cover border border-slate-200/90 shadow-xs shrink-0 transition-all duration-150"
             />
-            <span className={`font-extrabold tracking-tight text-zinc-950 group-hover:text-orange-600 transition-colors duration-150 ${scrolled ? 'text-base lg:text-lg' : 'text-lg lg:text-xl'}`}>
+            <span className="font-extrabold tracking-tight text-zinc-950 group-hover:text-orange-600 transition-colors duration-150 text-lg lg:text-xl">
               {t('common.appShortName', lang, 'Alaa Reklam')}
             </span>
           </a>
@@ -1239,7 +1239,7 @@ const Navbar: React.FC<NavbarProps> = ({
               <input 
                 type="text" 
                 placeholder={tr3('ابحث عن منتج، قسم أو خدمة إعلانية...', 'Ürün veya kategori ara...', 'Search products, categories or signs...')}
-                className="w-full bg-transparent outline-none border-none py-2.5 px-3 text-zinc-900 text-xs md:text-sm placeholder-zinc-400 font-medium"
+                className="w-full min-w-0 flex-1 bg-transparent outline-none border-none py-2.5 px-3 text-zinc-900 text-xs md:text-sm placeholder-zinc-400 font-medium"
                 value={localQuery}
                 aria-label="Search"
                 id="search-input-field"
@@ -1729,7 +1729,9 @@ const Navbar: React.FC<NavbarProps> = ({
                           type="button"
                           role="menuitem"
                           onClick={() => void handleNavbarLogout()}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-start"
+                          aria-label={tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}
+                          title={tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-start shrink-0"
                         >
                           <LogOut className="w-4 h-4 text-rose-500 shrink-0" strokeWidth={1.9} />
                           <span>{tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}</span>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Lang, User } from '../types';
 import {
   listenToPromoNotifications,
@@ -176,7 +177,7 @@ const NavbarNotificationsPanel: React.FC<NavbarNotificationsPanelProps> = ({
   return (
     <>
       {isOpen && (
-        <div className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-full sm:mt-2 sm:absolute right-0 rtl:right-auto rtl:left-0 sm:rtl:left-0 w-auto sm:w-96 max-w-md bg-white border border-slate-200 shadow-2xl z-[9999] p-3.5 sm:p-4 text-start rounded-2xl max-h-[500px] flex flex-col animate-in fade-in slide-in-from-top-2 duration-200">
+        <div className="absolute top-full mt-2 end-0 w-[min(24rem,calc(100vw-1.5rem))] sm:w-96 max-w-md bg-white border border-slate-200 shadow-2xl z-[120] p-3.5 sm:p-4 text-start rounded-2xl max-h-[calc(100dvh-var(--header-height,148px)-24px)] flex flex-col animate-in fade-in slide-in-from-top-2 duration-200">
           <div className="flex justify-between items-center border-b border-slate-100 pb-2.5 mb-2.5">
             <div className="flex items-center gap-2">
               <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
@@ -317,8 +318,8 @@ const NavbarNotificationsPanel: React.FC<NavbarNotificationsPanelProps> = ({
         </div>
       )}
 
-      {/* Notification Details Modal Popup */}
-      {selectedNotificationModal && (
+      {/* Notification Details Modal Popup (portaled to body to escape navbar backdrop-filter containing block) */}
+      {selectedNotificationModal && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in text-start">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 text-start shadow-2xl border border-slate-100 relative overflow-hidden animate-scale-up">
             <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-amber-500 via-orange-500 to-red-500"></div>
@@ -414,7 +415,8 @@ const NavbarNotificationsPanel: React.FC<NavbarNotificationsPanelProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

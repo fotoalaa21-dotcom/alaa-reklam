@@ -641,7 +641,7 @@ export const ADMIN_SEARCH_INDEX: AdminSearchEntry[] = [
     titleTr: 'Alt Site & SSO Senkronizasyonu',
     categoryAr: 'النظام',
     categoryTr: 'Sistem',
-    keywords: ['مواقع فرعية', 'مزامنة', 'sso', 'subsite', 'alt site'],
+    keywords: ['مواقع فرعية', 'مزامنة', 'sso', 'subsite', 'alt site', 'لوحتي', 'فتح لوحتي', 'منصاتي'],
   },
   {
     id: 'system_logs',

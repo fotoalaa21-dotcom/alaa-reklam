@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import type { Request } from 'express';
 import {
   ConnectionTestResult,
@@ -45,85 +44,35 @@ export class PaytrPaymentProvider implements PaymentProvider {
     }
   }
 
-  public async createPayment(order: PaymentOrderData, _ctx: PaymentStartContext): Promise<CreatePaymentResult> {
-    this.assertConfigured();
-    const providerRef = `paytr_${order.id}_${Date.now()}`;
-    const paymentAmountKurus = Math.round(order.amount * 100);
-    const hashStr = `${this.secrets.merchantId}${order.id}${paymentAmountKurus}${this.secrets.merchantSalt}`;
-    const token = crypto
-      .createHmac('sha256', String(this.secrets.merchantKey))
-      .update(hashStr)
-      .digest('base64');
+  public readonly isStubAdapter = true;
 
-    return {
-      type: 'iframe',
-      provider: 'paytr',
-      providerRef,
-      token,
-      url: `https://www.paytr.com/odeme/guvenli/${encodeURIComponent(token)}`,
-    };
+  private assertLiveAdapterReady(operation: string): never {
+    throw new PaymentProviderNotConfiguredError(
+      'paytr',
+      `PayTR ${operation} is disabled: real PayTR iFrame token API integration is not yet implemented.`
+    );
   }
 
-  public async verifyWebhook(req: Request): Promise<WebhookVerifyResult> {
+  public async createPayment(_order: PaymentOrderData, _ctx: PaymentStartContext): Promise<CreatePaymentResult> {
     this.assertConfigured();
-    const body = req.body || {};
-    const merchantOid = String(body.merchant_oid || body.orderId || '');
-    const statusRaw = String(body.status || '');
-    const totalAmountKurus = Number(body.total_amount ?? 0);
-    const hash = String(body.hash || req.headers['x-paytr-signature'] || '');
-    const currency = String(body.currency || 'TL').toUpperCase() === 'TL' ? 'TRY' : String(body.currency || 'TRY').toUpperCase();
-    const eventId = String(body.eventId || `paytr_${merchantOid}_${statusRaw}_${totalAmountKurus}`);
-
-    if (!merchantOid || !hash) {
-      return { ok: false, reason: 'missing_hash_or_order_id' };
-    }
-
-    const expectedHash = crypto
-      .createHmac('sha256', String(this.secrets.merchantKey))
-      .update(`${merchantOid}${this.secrets.merchantSalt}${statusRaw}${totalAmountKurus}`)
-      .digest('base64');
-
-    const hashBuf = Buffer.from(hash);
-    const expectedBuf = Buffer.from(expectedHash);
-    if (hashBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(hashBuf, expectedBuf)) {
-      return { ok: false, reason: 'invalid_signature' };
-    }
-
-    const amount = Number((totalAmountKurus / 100).toFixed(2));
-    return {
-      ok: true,
-      eventId,
-      orderId: merchantOid,
-      providerRef: String(body.providerRef || `paytr_${merchantOid}`),
-      amount,
-      currency,
-      status: statusRaw === 'success' ? 'paid' : 'failed',
-      savedCard: body.utoken && body.ctoken
-        ? {
-            tokenId: `${body.utoken}:${body.ctoken}`,
-            brand: String(body.card_type || 'CARD'),
-            last4: String(body.last_four || '0000').slice(-4),
-            expMonth: Number(body.exp_month || 12),
-            expYear: Number(body.exp_year || 2030),
-            userId: body.userId ? String(body.userId) : undefined,
-          }
-        : undefined,
-    };
+    this.assertLiveAdapterReady('createPayment');
   }
 
-  public async getStatus(providerRef: string): Promise<PaymentStatusResult> {
+  public async verifyWebhook(_req: Request): Promise<WebhookVerifyResult> {
     this.assertConfigured();
-    return {
-      providerRef,
-      status: 'pending_payment',
-    };
+    return { ok: false, reason: 'provider_api_not_implemented' };
   }
 
-  public async refund(providerRef: string, _amount: number): Promise<RefundResult> {
+  public async getStatus(_providerRef: string): Promise<PaymentStatusResult> {
+    this.assertConfigured();
+    this.assertLiveAdapterReady('getStatus');
+  }
+
+  public async refund(_providerRef: string, _amount: number): Promise<RefundResult> {
     this.assertConfigured();
     return {
-      ok: true,
-      refundRef: `paytr_ref_${providerRef}_${Date.now()}`,
+      ok: false,
+      reason: 'provider_api_not_implemented',
     };
   }
 
@@ -134,7 +83,7 @@ export class PaytrPaymentProvider implements PaymentProvider {
 
   public async deleteSavedCard(_token: string): Promise<boolean> {
     this.assertConfigured();
-    return true;
+    return false;
   }
 
   public async testConnection(): Promise<ConnectionTestResult> {
@@ -150,11 +99,11 @@ export class PaytrPaymentProvider implements PaymentProvider {
 
     const mode = this.secrets.mode || 'sandbox';
     return {
-      ok: true,
+      ok: false,
       provider: 'paytr',
       mode,
-      messageAr: `تم التحقق من إعدادات PayTR بنجاح (${mode === 'live' ? 'الوضع الفعلي Live' : 'وضع الاختبار Sandbox'}).`,
-      messageTr: `PayTR yapılandırması başarıyla doğrulandı (${mode === 'live' ? 'Canlı Mod' : 'Sandbox Modu'}).`,
+      messageAr: 'مفاتيح PayTR موجودة، لكن ربط iFrame Token API الفعلي غير مفعّل بعد (وضع الحماية Stub).',
+      messageTr: 'PayTR anahtarları mevcut ancak canlı iFrame Token API entegrasyonu henüz etkin değil (Stub modu).',
     };
   }
 }

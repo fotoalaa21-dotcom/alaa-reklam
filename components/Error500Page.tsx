@@ -1,5 +1,7 @@
 import React from 'react';
+import { RefreshCw, Home } from 'lucide-react';
 import { Lang } from '../types';
+import { Button, ButtonGroup } from './ui';
 
 interface Error500PageProps {
   lang?: Lang;
@@ -53,8 +55,8 @@ export const Error500Page: React.FC<Error500PageProps> = ({
   const pick = (ar: string, trVal: string, en: string) => (lang === 'ar' ? ar : lang === 'en' ? en : trVal);
 
   return (
-    <div className="min-h-[75vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-slate-50/50 text-slate-800 font-sans">
-      <div className="max-w-md w-full text-center space-y-6 bg-white border border-slate-200/90 rounded-3xl p-8 sm:p-10 shadow-xl relative overflow-hidden">
+    <div className="flex-1 min-h-[calc(100dvh-var(--header-height,148px))] flex items-center justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-8 bg-slate-50/50 text-slate-800 font-sans">
+      <div className="max-w-lg w-full text-center space-y-5 bg-white border border-zinc-200/90 rounded-2xl p-5 sm:p-8 shadow-sm relative overflow-hidden">
         {/* Top Decorative Line */}
         <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-orange-500 to-amber-500" />
         
@@ -77,24 +79,30 @@ export const Error500Page: React.FC<Error500PageProps> = ({
           </p>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-          <button
+        {/* Action Buttons — Equal height & symmetric width */}
+        <ButtonGroup equalWidth className="pt-2">
+          <Button
+            type="button"
+            size="md"
+            variant="default"
             onClick={handleReload}
-            className="w-full bg-orange-500 hover:bg-orange-600 active:scale-95 text-white font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full"
           >
-            <i className="fas fa-sync-alt text-xs"></i>
-            <span>{pick('إعادة تحديث الصفحة 🔄', 'Sayfayı Yenile 🔄', 'Reload Page 🔄')}</span>
-          </button>
+            <RefreshCw className="w-4 h-4" />
+            <span>{pick('إعادة تحديث الصفحة', 'Sayfayı Yenile', 'Reload Page')}</span>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            size="md"
+            variant="dark"
             onClick={handleNavigateHome}
-            className="w-full bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-black text-xs sm:text-sm py-3.5 px-5 rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full"
           >
-            <i className="fas fa-home text-orange-400"></i>
-            <span>{pick('الصفحة الرئيسية 🏠', 'Ana Sayfa 🏠', 'Homepage 🏠')}</span>
-          </button>
-        </div>
+            <Home className="w-4 h-4 text-orange-400" />
+            <span>{pick('الصفحة الرئيسية', 'Ana Sayfa', 'Homepage')}</span>
+          </Button>
+        </ButtonGroup>
 
         {/* Admin-only compact diagnostic drawer */}
         {isAdmin && (errorMessageText || errorId) && (
