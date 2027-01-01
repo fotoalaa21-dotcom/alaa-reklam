@@ -17,8 +17,8 @@ service cloud.firestore {
 
     function isBootstrappedOwner() {
       return isAuthenticated()
-        && request.auth.token.email == 'fotoalaa21@gmail.com'
-        && request.auth.token.email_verified == true;
+        && request.auth.token.get('email', '') == 'fotoalaa21@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     // Read role from Firebase Custom Claims first (fastest & most secure),
@@ -26,11 +26,11 @@ service cloud.firestore {
     function getUserRole() {
       return !isAuthenticated() ? 'customer' :
         (isBootstrappedOwner() ? 'super_admin' :
-          (request.auth.token.role != null ? request.auth.token.role :
-            (request.auth.token.admin == true ? 'super_admin' :
+          (request.auth.token.get('role', null) != null ? request.auth.token.get('role', null) :
+            (request.auth.token.get('admin', false) == true ? 'super_admin' :
               (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != null
-                ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', null) != null
+                ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', null)
                 : 'customer'))));
     }
 
@@ -38,7 +38,7 @@ service cloud.firestore {
     function isSuperAdmin() {
       return isAuthenticated() && (
         isBootstrappedOwner() ||
-        request.auth.token.admin == true ||
+        request.auth.token.get('admin', false) == true ||
         getUserRole() == 'super_admin'
       );
     }
@@ -65,7 +65,7 @@ service cloud.firestore {
         'role', 'isAdmin', 'admin', 'permissions', 'customClaims',
         'points', 'loyaltyPoints', 'walletBalance', 'creditLimit',
         'tier', 'vipLevel', 'discountRate', 'isVerified', 'accountStatus',
-        'totalSpent', 'orderCount'
+        'totalSpent', 'orderCount', 'createdAt', 'uid', 'id'
       ];
     }
 
@@ -76,7 +76,34 @@ service cloud.firestore {
           && (!('points' in d) || d.points == 0)
           && (!('loyaltyPoints' in d) || d.loyaltyPoints == 0)
           && (!('walletBalance' in d) || d.walletBalance == 0)
+          && (!('uid' in d) || d.uid == request.auth.uid)
+          && (!('id' in d) || d.id == request.auth.uid)
           && !d.keys().hasAny(['permissions', 'customClaims', 'creditLimit', 'tier', 'vipLevel', 'discountRate', 'isVerified', 'accountStatus', 'totalSpent', 'orderCount']);
+    }
+
+    function validUserFields(d) {
+      return d.keys().size() <= 45
+          && (!('id' in d) || (d.id is string && d.id.size() <= 128))
+          && (!('uid' in d) || (d.uid is string && d.uid.size() <= 128))
+          && (!('name' in d) || d.name == null || (d.name is string && d.name.size() <= 200))
+          && (!('displayName' in d) || d.displayName == null || (d.displayName is string && d.displayName.size() <= 200))
+          && (!('lastName' in d) || d.lastName == null || (d.lastName is string && d.lastName.size() <= 200))
+          && (!('email' in d) || d.email == null || (d.email is string && d.email.size() <= 320))
+          && (!('phone' in d) || d.phone == null || (d.phone is string && d.phone.size() <= 60))
+          && (!('address' in d) || d.address == null || (d.address is string && d.address.size() <= 1000))
+          && (!('city' in d) || d.city == null || (d.city is string && d.city.size() <= 120))
+          && (!('region' in d) || d.region == null || (d.region is string && d.region.size() <= 120))
+          && (!('district' in d) || d.district == null || (d.district is string && d.district.size() <= 120))
+          && (!('neighborhood' in d) || d.neighborhood == null || (d.neighborhood is string && d.neighborhood.size() <= 200))
+          && (!('street' in d) || d.street == null || (d.street is string && d.street.size() <= 300))
+          && (!('buildingNo' in d) || d.buildingNo == null || (d.buildingNo is string && d.buildingNo.size() <= 60))
+          && (!('doorNo' in d) || d.doorNo == null || (d.doorNo is string && d.doorNo.size() <= 60))
+          && (!('industry' in d) || d.industry == null || (d.industry is string && d.industry.size() <= 200))
+          && (!('photoUrl' in d) || d.photoUrl == null || (d.photoUrl is string && d.photoUrl.size() <= 2000))
+          && (!('savedDimensions' in d) || (d.savedDimensions is list && d.savedDimensions.size() <= 50))
+          && (!('whiteSellerStoreName' in d) || d.whiteSellerStoreName == null || (d.whiteSellerStoreName is string && d.whiteSellerStoreName.size() <= 200))
+          && (!('taxId' in d) || d.taxId == null || (d.taxId is string && d.taxId.size() <= 64))
+          && (!('createdAt' in d) || d.createdAt == null || (d.createdAt is string && d.createdAt.size() <= 64) || d.createdAt is timestamp);
     }
 
     function isValidId(docId) {
@@ -90,12 +117,17 @@ service cloud.firestore {
     // 1. Users Collection (Profiles, Addresses, Tokenized Payment Methods)
     match /users/{userId} {
       allow read: if isOwner(userId) || hasStaffRole(['super_admin', 'sales', 'accountant', 'finance']);
-      allow create: if isSuperAdmin() || (isOwner(userId) && cleanNewUser(request.resource.data));
+      allow create: if isSuperAdmin() || (
+        isOwner(userId) &&
+        cleanNewUser(request.resource.data) &&
+        validUserFields(request.resource.data)
+      );
       allow update: if isSuperAdmin() || (
         isOwner(userId) &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(userProtectedKeys())
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(userProtectedKeys()) &&
+        validUserFields(request.resource.data)
       );
-      allow delete: if isSuperAdmin() || (isOwner(userId) && !isStaff());
+      allow delete: if isSuperAdmin();
 
       match /addresses/{addrId} {
         allow read, write: if isOwner(userId) || hasStaffRole(['super_admin', 'sales']);
@@ -111,8 +143,8 @@ service cloud.firestore {
     // 2. Orders Collection (Scoped to operational/financial staff roles; excludes content_manager & marketing)
     match /orders/{orderId} {
       allow read: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']) || (isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        resource.data.uid == request.auth.uid
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('uid', '') == request.auth.uid
       ));
 
       // Customer orders are created strictly by the backend server (/api/create-order via Admin SDK).
@@ -136,7 +168,8 @@ service cloud.firestore {
         hasStaffRole(['sales', 'cashier', 'designer', 'production']) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'total', 'totalAmount', 'totalPrice', 'subtotal', 'discount', 'discountAmount',
-          'tax', 'deliveryFee', 'pointsDiscount', 'paymentStatus', 'items', 'userId', 'uid', 'financials'
+          'tax', 'deliveryFee', 'pointsDiscount', 'paymentStatus', 'items', 'userId', 'uid', 'financials',
+          'paidAmount', 'couponCode', 'refundAmount', 'orderNumber', 'createdAt'
         ])
       );
 
@@ -144,10 +177,13 @@ service cloud.firestore {
 
       // Order Audit Logs Subcollection (Immutable history of order changes)
       match /audit_logs/{logId} {
-        allow read: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']) || (isAuthenticated() && (
-          get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.uid == request.auth.uid
-        ));
+        allow read: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']) || (
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/orders/$(orderId)) && (
+            get(/databases/$(database)/documents/orders/$(orderId)).data.get('userId', '') == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(orderId)).data.get('uid', '') == request.auth.uid
+          )
+        );
         allow create: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']);
         allow update, delete: if false;
       }
@@ -187,23 +223,51 @@ service cloud.firestore {
     match /productReviews/{reviewId} {
       allow read: if true;
       allow create: if isAuthenticated()
-        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.get('userId', '') == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'id', 'productId', 'userId', 'name', 'rating', 'comment', 'date',
+          'moderationStatus', 'role', 'serviceName', 'city', 'image', 'createdAt'
+        ])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
+        && request.resource.data.productId is string
+        && request.resource.data.productId.size() > 0
+        && request.resource.data.productId.size() <= 128
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200))
         && request.resource.data.rating is int
         && request.resource.data.rating >= 1
         && request.resource.data.rating <= 5
         && request.resource.data.comment is string
+        && request.resource.data.comment.size() > 0
         && request.resource.data.comment.size() <= 1500
+        && (!('date' in request.resource.data) || (request.resource.data.date is string && request.resource.data.date.size() <= 64))
+        && (!('moderationStatus' in request.resource.data) || request.resource.data.moderationStatus == 'pending')
+        && (!('role' in request.resource.data) || (request.resource.data.role is string && request.resource.data.role.size() <= 200))
+        && (!('serviceName' in request.resource.data) || (request.resource.data.serviceName is string && request.resource.data.serviceName.size() <= 200))
+        && (!('city' in request.resource.data) || (request.resource.data.city is string && request.resource.data.city.size() <= 120))
+        && (!('image' in request.resource.data) || (request.resource.data.image is string && request.resource.data.image.size() <= 500000))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64))
         && !request.resource.data.keys().hasAny(['verified', 'isVerifiedPurchase', 'approved', 'featured', 'adminReply', 'helpfulCount']);
       allow update: if hasStaffRole(['super_admin', 'content_manager', 'sales']) || (
         isAuthenticated()
-        && resource.data.userId == request.auth.uid
+        && resource.data.get('userId', '') == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'rating', 'comment', 'date', 'role', 'serviceName', 'city', 'image', 'updatedAt'
+        ])
         && request.resource.data.rating is int
         && request.resource.data.rating >= 1
         && request.resource.data.rating <= 5
         && request.resource.data.comment is string
+        && request.resource.data.comment.size() > 0
         && request.resource.data.comment.size() <= 1500
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200))
+        && (!('date' in request.resource.data) || (request.resource.data.date is string && request.resource.data.date.size() <= 64))
+        && (!('role' in request.resource.data) || (request.resource.data.role is string && request.resource.data.role.size() <= 200))
+        && (!('serviceName' in request.resource.data) || (request.resource.data.serviceName is string && request.resource.data.serviceName.size() <= 200))
+        && (!('city' in request.resource.data) || (request.resource.data.city is string && request.resource.data.city.size() <= 120))
+        && (!('image' in request.resource.data) || (request.resource.data.image is string && request.resource.data.image.size() <= 500000))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'userId', 'productId', 'verified', 'isVerifiedPurchase', 'approved', 'featured', 'adminReply', 'helpfulCount', 'createdAt'
+          'userId', 'productId', 'verified', 'isVerifiedPurchase', 'approved', 'featured', 'adminReply', 'helpfulCount', 'createdAt', 'moderationStatus'
         ])
       );
       allow delete: if hasStaffRole(['super_admin', 'content_manager']);
@@ -258,10 +322,13 @@ service cloud.firestore {
            ));
     }
 
-    // 9. Site Config (Public storefront homepage & CMS documents; order_counters & main restricted to staff)
+    // 9. Site Config (Public storefront homepage & CMS documents; order_counters & main restricted to super_admin for writes)
     match /site_config/{docId} {
       allow read: if docId in ['homepage', 'site_config', 'home_cms', 'curated_bundles', 'featured_products'] || isStaff();
-      allow write: if hasStaffRole(['super_admin', 'content_manager']);
+      allow write: if isSuperAdmin() || (
+        docId in ['homepage', 'site_config', 'home_cms', 'curated_bundles', 'featured_products'] &&
+        hasStaffRole(['content_manager'])
+      );
     }
 
     // 10. Payment Webhook Events Log (Idempotency & Audit — Server-only write)
@@ -274,21 +341,47 @@ service cloud.firestore {
     match /designRequests/{requestId} {
       allow read: if hasStaffRole(['super_admin', 'sales', 'designer']) || (
         isAuthenticated() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.uid == request.auth.uid
+          resource.data.get('userId', '') == request.auth.uid ||
+          resource.data.get('uid', '') == request.auth.uid
         )
       );
       allow create: if isAuthenticated()
-        && (request.resource.data.userId == request.auth.uid || request.resource.data.uid == request.auth.uid)
+        && (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid)
+        && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
+        && (request.resource.data.get('userId', '') == request.auth.uid || request.resource.data.get('uid', '') == request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'id', 'userId', 'uid', 'productId', 'productName', 'note',
+          'fileName', 'fileUrl', 'date', 'status', 'createdAt', 'updatedAt'
+        ])
         && (!('status' in request.resource.data) || request.resource.data.status == 'pending')
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
+        && (!('productId' in request.resource.data) || (request.resource.data.productId is string && request.resource.data.productId.size() <= 128))
+        && (!('productName' in request.resource.data) || (request.resource.data.productName is string && request.resource.data.productName.size() <= 300))
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 4000))
+        && (!('fileName' in request.resource.data) || (request.resource.data.fileName is string && request.resource.data.fileName.size() <= 300))
+        && (!('fileUrl' in request.resource.data) || (request.resource.data.fileUrl is string && request.resource.data.fileUrl.size() <= 2000))
+        && (!('date' in request.resource.data) || (request.resource.data.date is string && request.resource.data.date.size() <= 64))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
         && !request.resource.data.keys().hasAny(['price', 'quotedPrice', 'adminNote', 'adminReply', 'assignedTo', 'paymentStatus']);
       allow update: if hasStaffRole(['super_admin', 'sales', 'designer']) || (
         isAuthenticated() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.uid == request.auth.uid
-        ) && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          resource.data.get('userId', '') == request.auth.uid ||
+          resource.data.get('uid', '') == request.auth.uid
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'productId', 'productName', 'note', 'fileName', 'fileUrl', 'date', 'updatedAt'
+        ])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'userId', 'uid', 'status', 'price', 'quotedPrice', 'adminNote', 'adminReply', 'assignedTo', 'paymentStatus', 'createdAt'
         ])
+        && (!('productId' in request.resource.data) || (request.resource.data.productId is string && request.resource.data.productId.size() <= 128))
+        && (!('productName' in request.resource.data) || (request.resource.data.productName is string && request.resource.data.productName.size() <= 300))
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 4000))
+        && (!('fileName' in request.resource.data) || (request.resource.data.fileName is string && request.resource.data.fileName.size() <= 300))
+        && (!('fileUrl' in request.resource.data) || (request.resource.data.fileUrl is string && request.resource.data.fileUrl.size() <= 2000))
+        && (!('date' in request.resource.data) || (request.resource.data.date is string && request.resource.data.date.size() <= 64))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
       );
       allow delete: if isSuperAdmin();
     }
@@ -301,16 +394,20 @@ service cloud.firestore {
     // 13. Notifications & Admin Alerts
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        resource.data.uid == request.auth.uid ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('uid', '') == request.auth.uid ||
         isStaff()
       );
-      allow create: if isStaff();
+      allow create: if isStaff()
+        && request.resource.data.keys().size() <= 25;
       allow update: if isStaff() || (
         isAuthenticated() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.uid == request.auth.uid
-        ) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
+          resource.data.get('userId', '') == request.auth.uid ||
+          resource.data.get('uid', '') == request.auth.uid
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
+        && (!('read' in request.resource.data) || request.resource.data.read is bool)
+        && (!('readAt' in request.resource.data) || (request.resource.data.readAt is string && request.resource.data.readAt.size() <= 64))
       );
       allow delete: if isSuperAdmin();
     }
@@ -342,6 +439,9 @@ service cloud.firestore {
             'componentStack', 'url', 'pathname', 'userAgent', 'userId',
             'userEmail', 'userName', 'timestamp', 'resolved', 'metadata'
           ])
+          && request.resource.data.id is string
+          && request.resource.data.id.size() > 0
+          && request.resource.data.id.size() <= 128
           && request.resource.data.type in [
             'critical_error', 'unhandled_rejection', 'global_error', 'api_error',
             'react_error', 'page_404', 'firebase_error', 'server_error'
@@ -379,12 +479,30 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isStaff();
       allow create: if isAuthenticated()
-        && request.resource.data.creatorId == request.auth.uid
-        && request.resource.data.keys().size() <= 20
+        && request.resource.data.get('creatorId', '') == request.auth.uid
+        && request.resource.data.keys().hasOnly(['id', 'name', 'creatorName', 'creatorId', 'items', 'createdAt', 'totalAmount'])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
         && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200))
-        && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 50));
-      allow update, delete: if isSuperAdmin() || (
-        isAuthenticated() && resource.data.creatorId == request.auth.uid
+        && (!('creatorName' in request.resource.data) || (request.resource.data.creatorName is string && request.resource.data.creatorName.size() <= 200))
+        && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 50))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64))
+        && (!('totalAmount' in request.resource.data) || (request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0));
+      allow update: if isSuperAdmin() || (
+        isAuthenticated()
+        && resource.data.get('creatorId', '') == request.auth.uid
+        && request.resource.data.get('creatorId', '') == resource.data.get('creatorId', '')
+        && (!('createdAt' in resource.data) || request.resource.data.get('createdAt', '') == resource.data.get('createdAt', ''))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['creatorId', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'name', 'creatorName', 'creatorId', 'items', 'createdAt', 'totalAmount'])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200))
+        && (!('creatorName' in request.resource.data) || (request.resource.data.creatorName is string && request.resource.data.creatorName.size() <= 200))
+        && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 50))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64))
+        && (!('totalAmount' in request.resource.data) || (request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0))
+      );
+      allow delete: if isSuperAdmin() || (
+        isAuthenticated() && resource.data.get('creatorId', '') == request.auth.uid
       );
     }
 
@@ -393,8 +511,14 @@ service cloud.firestore {
       allow read: if isStaff();
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasOnly(['id', 'query', 'resultCount', 'resultsCount', 'timestamp', 'userId', 'userName'])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
         && (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid)
-        && (!('query' in request.resource.data) || (request.resource.data.query is string && request.resource.data.query.size() <= 200))
+        && request.resource.data.query is string
+        && request.resource.data.query.size() > 0
+        && request.resource.data.query.size() <= 200
+        && (!('resultCount' in request.resource.data) || (request.resource.data.resultCount is number && request.resource.data.resultCount >= 0))
+        && (!('resultsCount' in request.resource.data) || (request.resource.data.resultsCount is number && request.resource.data.resultsCount >= 0))
+        && (!('timestamp' in request.resource.data) || (request.resource.data.timestamp is string && request.resource.data.timestamp.size() <= 64))
         && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200));
       allow update, delete: if isSuperAdmin();
     }
@@ -411,7 +535,8 @@ service cloud.firestore {
       allow list: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create, update: if isOwner(userId)
         && request.resource.data.keys().hasOnly(['items', 'updatedAt'])
-        && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 200));
+        && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 200))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64) || request.resource.data.updatedAt is timestamp);
       allow delete: if isOwner(userId) || isSuperAdmin();
     }
 
@@ -421,7 +546,8 @@ service cloud.firestore {
       allow list: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create, update: if isOwner(userId)
         && request.resource.data.keys().hasOnly(['productIds', 'updatedAt'])
-        && (!('productIds' in request.resource.data) || (request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500));
+        && (!('productIds' in request.resource.data) || (request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64) || request.resource.data.updatedAt is timestamp);
       allow delete: if isOwner(userId) || isSuperAdmin();
     }
 
@@ -439,22 +565,31 @@ service cloud.firestore {
     // 23. Customer Complaints
     match /complaints/{complaintId} {
       allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        (request.auth.token.email != null && request.auth.token.email_verified == true && resource.data.customerEmail == request.auth.token.email)
+        resource.data.get('userId', '') == request.auth.uid ||
+        (request.auth.token.get('email', '') != '' && request.auth.token.get('email_verified', false) == true && resource.data.get('customerEmail', '') == request.auth.token.get('email', ''))
       ));
       allow create: if isAuthenticated()
-        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.get('userId', '') == request.auth.uid
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') != ''
         && request.resource.data.keys().hasAll(['userId', 'customerEmail', 'customerName', 'subject', 'message', 'orderId', 'status', 'createdAt'])
         && request.resource.data.keys().hasOnly(['id', 'userId', 'orderId', 'orderNumber', 'customerEmail', 'customerName', 'subject', 'message', 'status', 'createdAt'])
         && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() > 0 && request.resource.data.id.size() <= 128))
         && request.resource.data.orderId is string && request.resource.data.orderId.size() > 0 && request.resource.data.orderId.size() <= 128
         && (!('orderNumber' in request.resource.data) || (request.resource.data.orderNumber is string && request.resource.data.orderNumber.size() <= 128))
         && request.resource.data.customerEmail is string && request.resource.data.customerEmail.size() > 0 && request.resource.data.customerEmail.size() <= 320
+        && request.resource.data.customerEmail == request.auth.token.get('email', '')
         && request.resource.data.customerName is string && request.resource.data.customerName.size() > 0 && request.resource.data.customerName.size() <= 200
         && request.resource.data.subject is string && request.resource.data.subject.size() > 0 && request.resource.data.subject.size() <= 300
         && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 4000
         && request.resource.data.status in ['open', 'pending', 'new']
-        && request.resource.data.createdAt is string && request.resource.data.createdAt.size() > 0 && request.resource.data.createdAt.size() <= 64;
+        && request.resource.data.createdAt is string && request.resource.data.createdAt.size() > 0 && request.resource.data.createdAt.size() <= 64
+        && exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId))
+        && (
+          get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get('userId', '') == request.auth.uid ||
+          get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get('uid', '') == request.auth.uid ||
+          get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get('customerEmail', '') == request.auth.token.get('email', '')
+        );
       allow update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow delete: if isSuperAdmin();
     }
@@ -464,31 +599,50 @@ service cloud.firestore {
       allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasOnly(['id', 'userId', 'name', 'email', 'phone', 'subject', 'message', 'ip', 'createdAt', 'status'])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
         && (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid)
         && (!('status' in request.resource.data) || request.resource.data.status in ['new', 'unread', 'open'])
         && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 2000))
-        && (!('subject' in request.resource.data) || (request.resource.data.subject is string && request.resource.data.subject.size() <= 2000))
-        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 2000))
+        && (!('subject' in request.resource.data) || (request.resource.data.subject is string && request.resource.data.subject.size() <= 300))
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200))
         && (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 320))
-        && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 100));
+        && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 60))
+        && (!('ip' in request.resource.data) || (request.resource.data.ip is string && request.resource.data.ip.size() <= 100))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64));
       allow delete: if isSuperAdmin();
     }
 
     match /support_messages/{messageId} {
       allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (
-        isAuthenticated() && resource.data.userId == request.auth.uid
+        isAuthenticated() && resource.data.get('userId', '') == request.auth.uid
       );
       allow create: if isStaff() || (
         isAuthenticated()
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.keys().size() <= 15
+        && request.resource.data.get('userId', '') == request.auth.uid
+        && (!('senderId' in request.resource.data) || request.resource.data.senderId == request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'id', 'userId', 'senderId', 'senderName', 'userName', 'recipientId',
+          'text', 'message', 'timestamp', 'createdAt', 'read', 'updatedAt', 'isAdminReply'
+        ])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
+        && (!('senderName' in request.resource.data) || (request.resource.data.senderName is string && request.resource.data.senderName.size() <= 200))
+        && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200))
+        && (!('recipientId' in request.resource.data) || (request.resource.data.recipientId is string && request.resource.data.recipientId.size() <= 128))
+        && (!('text' in request.resource.data) || (request.resource.data.text is string && request.resource.data.text.size() <= 4000))
+        && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 4000))
+        && (!('timestamp' in request.resource.data) || (request.resource.data.timestamp is string && request.resource.data.timestamp.size() <= 64))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
+        && (!('read' in request.resource.data) || request.resource.data.read is bool)
         && (!('isAdminReply' in request.resource.data) || request.resource.data.isAdminReply == false)
       );
       allow update: if hasStaffRole(['super_admin', 'sales', 'support']) || (
         isAuthenticated()
-        && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == resource.data.userId
+        && resource.data.get('userId', '') == request.auth.uid
+        && request.resource.data.get('userId', '') == resource.data.get('userId', '')
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updatedAt'])
+        && (!('read' in request.resource.data) || request.resource.data.read is bool)
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
       );
       allow delete: if isSuperAdmin();
     }
@@ -502,12 +656,35 @@ service cloud.firestore {
 
     // 26. Customer Support Chat Logs
     match /chatLogs/{chatId} {
-      allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+      allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && resource.data.get('userId', '') == request.auth.uid);
+      allow create: if hasStaffRole(['super_admin', 'sales', 'support']) || (
+        isAuthenticated()
+        && request.resource.data.get('userId', '') == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userEmail', 'userPhone', 'lastMessage', 'updatedAt', 'createdAt', 'messages'
+        ])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128))
+        && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200))
+        && (!('userEmail' in request.resource.data) || (request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 320))
+        && (!('userPhone' in request.resource.data) || (request.resource.data.userPhone is string && request.resource.data.userPhone.size() <= 60))
+        && (!('lastMessage' in request.resource.data) || (request.resource.data.lastMessage is string && request.resource.data.lastMessage.size() <= 2000))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64))
+        && (!('messages' in request.resource.data) || (request.resource.data.messages is list && request.resource.data.messages.size() <= 200))
+      );
       allow update: if hasStaffRole(['super_admin', 'sales', 'support']) || (
         isAuthenticated()
-        && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == request.auth.uid
+        && resource.data.get('userId', '') == request.auth.uid
+        && request.resource.data.get('userId', '') == resource.data.get('userId', '')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'id', 'userName', 'userEmail', 'userPhone', 'lastMessage', 'updatedAt', 'messages'
+        ])
+        && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200))
+        && (!('userEmail' in request.resource.data) || (request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 320))
+        && (!('userPhone' in request.resource.data) || (request.resource.data.userPhone is string && request.resource.data.userPhone.size() <= 60))
+        && (!('lastMessage' in request.resource.data) || (request.resource.data.lastMessage is string && request.resource.data.lastMessage.size() <= 2000))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
+        && (!('messages' in request.resource.data) || (request.resource.data.messages is list && request.resource.data.messages.size() <= 200))
       );
       allow delete: if isSuperAdmin();
     }

@@ -161,7 +161,8 @@ function buildMessage(
 export const onOrderStatusChanged = onDocumentUpdated(
   {
     document: "orders/{orderId}",
-    database: DATABASE_ID
+    database: DATABASE_ID,
+    region: "us-west1"
   },
   async (event) => {
     const beforeData = event.data?.before.data();

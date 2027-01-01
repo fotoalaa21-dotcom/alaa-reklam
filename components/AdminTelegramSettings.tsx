@@ -46,7 +46,7 @@ const DEFAULT_PROFILE: TelegramBotProfile = {
   description: '',
   descriptionTr: '',
   customWelcomeNote: '',
-  supportWebsite: 'https://alaa-reklam.com',
+  supportWebsite: 'https://alaareklam.com',
   enableCustomerBot: true,
   enableOrderAlerts: true,
   defaultLanguage: 'auto',
@@ -904,7 +904,7 @@ export const AdminTelegramSettings: React.FC<AdminTelegramSettingsProps> = ({ la
                   dir="ltr"
                   value={profile.supportWebsite}
                   onChange={(e) => setProfile((prev) => ({ ...prev, supportWebsite: e.target.value }))}
-                  placeholder="https://alaa-reklam.com"
+                  placeholder="https://alaareklam.com"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                 />
               </div>

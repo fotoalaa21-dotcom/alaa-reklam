@@ -89,7 +89,7 @@ const DEFAULT_SERVICES: MigrationServiceItem[] = [
     id: 'domain_settings',
     name: 'Domain Settings, CORS & SSL Security',
     status: 'connected',
-    currentTarget: 'alaa-reklam.com + Authorized Origins',
+    currentTarget: 'alaareklam.com + Authorized Origins',
     includedInBackup: true,
     migrationActionAr: 'عند ربط دومين جديد: وجّه سجلات DNS (A / CNAME) إلى الخادم وأضف الدومين في متغير ALLOWED_ORIGINS أو AUTHORIZED_ORIGINS.',
     migrationActionTr: 'Yeni domain bağlarken DNS yönlendirmesini yapın ve domaini CORS izin listesine ekleyin.',
@@ -219,7 +219,7 @@ export const AdminMigrationReadiness: React.FC<AdminMigrationReadinessProps> = (
         ],
       },
       custom_domain: {
-        titleAr: 'ربط دومين مخصص (alaa-reklam.com) وشهادة SSL',
+        titleAr: 'ربط دومين مخصص (alaareklam.com) وشهادة SSL',
         titleTr: 'Özel Alan Adı (Domain) ve SSL Bağlantısı',
         badge: 'DNS & SSL',
         stepsAr: [

@@ -44,4 +44,5 @@ functions/lib/
 public/assets/aistudio/
 server/data/
 
-
+# Disallowed alternate lockfiles
+bun.lock

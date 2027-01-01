@@ -1584,7 +1584,7 @@ export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: st
                     value={config.parentSiteUrl}
                     onChange={(e) => setConfig(prev => ({ ...prev, parentSiteUrl: e.target.value }))}
                     className="flex-1 px-4 py-3 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-hidden"
-                    placeholder="https://alaa-reklam.com"
+                    placeholder="https://alaareklam.com"
                   />
                   <button
                     type="button"

@@ -5628,7 +5628,7 @@ async function startServer() {
         saveBackupBundleToServerArchive(
           'full',
           undefined,
-          'auto-scheduler@alaa-reklam.com',
+          'auto-scheduler@alaareklam.com',
           'auto_daily',
           `نسخة تلقائية يومية ذكية (${todayPrefix})`
         );

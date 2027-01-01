@@ -11,9 +11,9 @@ service firebase.storage {
     // Aligned with firestore.rules orders read roles (excludes viewer, marketing, content_manager)
     function isOrderStaff() {
       return request.auth != null && (
-        request.auth.token.admin == true ||
-        (request.auth.token.email == 'fotoalaa21@gmail.com' && request.auth.token.email_verified == true) ||
-        request.auth.token.role in [
+        request.auth.token.get('admin', false) == true ||
+        (request.auth.token.get('email', '') == 'fotoalaa21@gmail.com' && request.auth.token.get('email_verified', false) == true) ||
+        request.auth.token.get('role', '') in [
           'super_admin', 'sales', 'designer', 'production',
           'finance', 'accountant', 'support', 'warehouse', 'cashier'
         ]

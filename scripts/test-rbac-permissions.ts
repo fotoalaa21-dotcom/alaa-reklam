@@ -415,10 +415,10 @@ const storageRulesSrc = fs.readFileSync(storageRulesPath, 'utf8');
 
 const orderStaffFnMatch = storageRulesSrc.match(/function\s+isOrderStaff\s*\(\)\s*\{([\s\S]*?)\n\s*\}/);
 const orderStaffFnBody = orderStaffFnMatch ? orderStaffFnMatch[1] : '';
+const orderStaffRoleListMatch = orderStaffFnBody.match(/in\s*\[([\s\S]*?)\]/);
 const extractedOrderStaffRoles = new Set(
-  Array.from(orderStaffFnBody.matchAll(/'([a-z_]+)'/g))
+  Array.from((orderStaffRoleListMatch ? orderStaffRoleListMatch[1] : '').matchAll(/'([a-z_]+)'/g))
     .map((m) => m[1])
-    .filter((v) => v !== 'gmail')
 );
 
 const canReadProtectedStorageFolder = (
@@ -456,8 +456,10 @@ const canReadDesignProofs = (
 
 assert(
   Boolean(orderStaffFnMatch) &&
-    orderStaffFnBody.includes('request.auth.token.admin == true') &&
-    orderStaffFnBody.includes('request.auth.token.email_verified == true'),
+    (orderStaffFnBody.includes("request.auth.token.get('admin', false) == true") ||
+      orderStaffFnBody.includes('request.auth.token.admin == true')) &&
+    (orderStaffFnBody.includes("request.auth.token.get('email_verified', false) == true") ||
+      orderStaffFnBody.includes('request.auth.token.email_verified == true')),
   '6.1 دالة isOrderStaff() معرّفة في storage.rules وتتحقق من token.admin و email_verified'
 );
 

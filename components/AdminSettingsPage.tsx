@@ -821,7 +821,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
           {renderServiceCard({
             title: isAr ? 'مفتاح الربط الموحد (SAAS Master Key)' : 'SaaS Master Key',
             serviceKey: 'saas',
-            websiteUrl: 'https://alaa-reklam.com',
+            websiteUrl: 'https://alaareklam.com',
             websiteName: isAr ? 'منظومة علاء' : 'Sistem',
             icon: 'fas fa-shield-alt text-amber-600',
             iconBg: 'bg-amber-100 text-amber-700',

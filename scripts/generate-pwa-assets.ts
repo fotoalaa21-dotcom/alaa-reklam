@@ -68,7 +68,7 @@ async function generateAssets() {
     <text x="130" y="340" font-family="sans-serif" font-size="28" font-weight="500" fill="#d4d4d8">Tabela • Kartvizit • Broşür • Etiket • Kurumsal Baskı • Promosyon</text>
     <rect x="130" y="405" width="460" height="66" rx="16" fill="url(#accent)" />
     <text x="165" y="448" font-family="sans-serif" font-size="28" font-weight="800" fill="#ffffff">Mersin, TR • +90 536 061 83 14</text>
-    <text x="130" y="520" font-family="sans-serif" font-size="22" font-weight="600" fill="#a1a1aa">Demirtaş, 203. Cad. NO: 133, 33090 Toroslar/Mersin • alaa-reklam.com</text>
+    <text x="130" y="520" font-family="sans-serif" font-size="22" font-weight="600" fill="#a1a1aa">Demirtaş, 203. Cad. NO: 133, 33090 Toroslar/Mersin • alaareklam.com</text>
   </svg>`;
 
   const bannerLogo = await sharp(svgBuffer)

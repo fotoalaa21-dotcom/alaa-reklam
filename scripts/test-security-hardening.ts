@@ -423,8 +423,8 @@ runTest('Compliance Controls: Safe self-delete rules, UGC review reports rules, 
 
   assert.match(
     rules,
-    /allow\s+delete:\s*if\s+isSuperAdmin\(\)\s*\|\|\s*\(isOwner\(userId\)\s*&&\s*!isStaff\(\)\);/,
-    'Customer self-delete must allow own account while protecting staff accounts'
+    /match\s+\/users\/\{userId\}[\s\S]*?allow\s+delete:\s*if\s+isSuperAdmin\(\);/,
+    'User profile deletion must be restricted to super_admin to prevent resetting protected fields via self-delete'
   );
   assert.match(
     rules,
@@ -476,8 +476,8 @@ runTest('Phase 1.1 (firestore.rules): Blocks sales & cashier from modifying fina
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   assert.match(
     rules,
-    /match\s+\/orders\/\{orderId\}[\s\S]*?allow\s+update:\s*if\s+isSuperAdmin\(\)\s*\|\|\s*\(\s*hasStaffRole\(\['sales',\s*'cashier',\s*'designer',\s*'production'\]\)\s*&&\s*!request\.resource\.data\.diff\(resource\.data\)\.affectedKeys\(\)\.hasAny\(\[\s*'total',\s*'totalAmount',\s*'totalPrice',\s*'subtotal',\s*'discount',\s*'discountAmount',\s*'tax',\s*'deliveryFee',\s*'pointsDiscount',\s*'paymentStatus',\s*'items',\s*'userId',\s*'uid',\s*'financials'\s*\]\)\s*\);/,
-    'orders allow update must block sales and cashier from all 14 financial & ownership fields'
+    /match\s+\/orders\/\{orderId\}[\s\S]*?allow\s+update:\s*if\s+isSuperAdmin\(\)\s*\|\|\s*\(\s*hasStaffRole\(\['sales',\s*'cashier',\s*'designer',\s*'production'\]\)\s*&&\s*!request\.resource\.data\.diff\(resource\.data\)\.affectedKeys\(\)\.hasAny\(\[\s*'total',\s*'totalAmount',\s*'totalPrice',\s*'subtotal',\s*'discount',\s*'discountAmount',\s*'tax',\s*'deliveryFee',\s*'pointsDiscount',\s*'paymentStatus',\s*'items',\s*'userId',\s*'uid',\s*'financials',\s*'paidAmount',\s*'couponCode',\s*'refundAmount',\s*'orderNumber',\s*'createdAt'\s*\]\)\s*\);/,
+    'orders allow update must block sales and cashier from all 19 financial, audit, and ownership fields'
   );
   assert.doesNotMatch(
     rules,
